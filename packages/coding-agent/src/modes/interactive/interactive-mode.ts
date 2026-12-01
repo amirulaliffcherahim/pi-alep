@@ -129,11 +129,13 @@ import { getSourcePackageKey, type SourceInfo } from "../../core/source-info.ts"
 import { withBuiltInRenderers } from "../../core/tools/renderers/index.ts";
 import type { TruncationResult } from "../../core/tools/truncate.ts";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "../../core/trust-manager.ts";
+import { createUnifiedUsageComponent, fetchUnifiedUsageData, resolveProviderAccountLabel } from "../../core/usage.ts";
 import { getUsageCostBreakdown } from "../../core/usage-totals.ts";
 import { addMcpServerConfig } from "../../extensions/mcp/config.ts";
 import { getChangelogPath, getNewEntries, normalizeChangelogLinks, parseChangelog } from "../../utils/changelog.ts";
 import { copyToClipboard, readClipboardFilePaths, readClipboardText } from "../../utils/clipboard.ts";
 import { extensionForImageMimeType, readClipboardImage } from "../../utils/clipboard-image.ts";
+import { formatForChat } from "../../utils/copy-format.ts";
 import { flushStdout } from "../../utils/flush-stdout.ts";
 import { parseGitUrl } from "../../utils/git.ts";
 import { ensurePngTranscoder } from "../../utils/image-convert.ts";
@@ -143,7 +145,6 @@ import { loadAllHighlightLanguages } from "../../utils/syntax-highlight.ts";
 import { stripBom } from "../../utils/text.ts";
 import { ensureTool, type ToolStatus } from "../../utils/tools-manager.ts";
 import { checkForNewPiVersion, type LatestPiRelease } from "../../utils/version-check.ts";
-import { reportBug } from "./bug-report.ts";
 import { createChatViewport } from "./chat-viewport.ts";
 import { ArminComponent } from "./components/armin.ts";
 import { AssistantMessageComponent } from "./components/assistant-message.ts";
@@ -159,7 +160,7 @@ import { playArmin3d, playPiLogo3d } from "./components/easter-egg-3d.lazy.ts";
 import { ExtensionEditorComponent } from "./components/extension-editor.ts";
 import { ExtensionInputComponent } from "./components/extension-input.ts";
 import { ExtensionSelectorComponent } from "./components/extension-selector.ts";
-import { FooterComponent, formatTokens } from "./components/footer.ts";
+import { describeToolActivity, FooterComponent, formatTokens } from "./components/footer.ts";
 import { formatKeyText, keyDisplayText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.ts";
 import { LoginDialogComponent } from "./components/login-dialog.ts";
 import { createMarkdownTransform } from "./components/markdown-transform.ts";
@@ -198,7 +199,6 @@ import { refreshModelCatalogs } from "./model-catalog-refresh.ts";
 import { getModelSearchText } from "./model-search.ts";
 import { ProgramResumeReporter } from "./program-resume-reporter.ts";
 import { type BlockedStatus, dialogBlockedStatus, ProgramStatusReporter } from "./program-status-reporter.ts";
-import { shareSession } from "./session-share.ts";
 import {
 	getAvailableThemes,
 	getAvailableThemesWithPaths,
@@ -397,12 +397,6 @@ function hasDefaultModelProvider(providerId: string): providerId is keyof typeof
 	return providerId in defaultModelPerProvider;
 }
 
-function llamaCppPostLoginGuidance(actionLabel: string, loadedModelCount: number): string {
-	return loadedModelCount === 0
-		? `${actionLabel}. No llama.cpp models are loaded. Use /llama to load a model, then /model to select it.`
-		: `${actionLabel}. Use /model to select a loaded llama.cpp model, or /llama to manage models.`;
-}
-
 type LoginProviderCompletionOption = {
 	id: string;
 	name: string;
@@ -553,6 +547,35 @@ function getDroppedReasoning(message: AssistantMessage): DroppedReasoning | unde
 	return undefined;
 }
 
+/** Format per-response token and throughput summary rendered after an agent run. */
+export function formatResponseSummary(messages: readonly AgentMessage[], durationMs: number): string | undefined {
+	let output = 0;
+	let input = 0;
+	let cacheRead = 0;
+	let cacheWrite = 0;
+	let total = 0;
+	let hasAssistant = false;
+
+	for (const message of messages) {
+		if (message.role !== "assistant") continue;
+		hasAssistant = true;
+		const usage = message.usage;
+		output += usage.output;
+		input += usage.input;
+		cacheRead += usage.cacheRead;
+		cacheWrite += usage.cacheWrite;
+		total +=
+			usage.totalTokens > 0 ? usage.totalTokens : usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+	}
+
+	if (!hasAssistant || (output === 0 && total === 0)) return undefined;
+
+	const seconds = Math.max(0, durationMs) / 1000;
+	const tps = seconds > 0 ? output / seconds : 0;
+	const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
+	return `TPS ${tps.toFixed(1)} tok/s. out ${fmt(output)}, in ${fmt(input)}, cache r/w ${fmt(cacheRead)}/${fmt(cacheWrite)}, total ${fmt(total)}, ${seconds.toFixed(1)}s`;
+}
+
 export class InteractiveMode {
 	private runtimeHost: AgentSessionRuntime;
 	private renderer: TuiMainScreen | TuiAltScreen;
@@ -612,6 +635,9 @@ export class InteractiveMode {
 	private streamingComponent: AssistantMessageComponent | undefined = undefined;
 	private readonly entriesRenderedByBoundaryCompaction = new Set<string>();
 	private streamingMessage: AssistantMessage | undefined = undefined;
+	private runLlmDurationMs = 0;
+	private turnStartedAt: number | undefined = undefined;
+	private assistantStartedAt: number | undefined = undefined;
 
 	// Tool execution tracking: toolCallId -> component
 	private pendingTools = new Map<string, ToolExecutionComponent>();
@@ -780,7 +806,7 @@ export class InteractiveMode {
 		this.editorContainer = new Container();
 		this.editorContainer.addChild(this.editor as Component);
 		this.footerDataProvider = new FooterDataProvider(this.sessionManager.getCwd());
-		this.footer = new FooterComponent(this.session, this.footerDataProvider);
+		this.footer = new FooterComponent(this.session, this.footerDataProvider, () => this.ui.requestRender());
 		this.footer.setAutoCompactEnabled(this.session.autoCompactionEnabled);
 		this.footerContainer = new Container();
 		this.footerContainer.addChild(this.footer);
@@ -1256,6 +1282,7 @@ export class InteractiveMode {
 		this.footerDataProvider.onBranchChange(() => {
 			this.ui.requestRender();
 		});
+		this.footerDataProvider.refreshGitStatus();
 
 		// Initialize available provider count for footer display
 		await this.updateAvailableProviderCount();
@@ -1293,7 +1320,11 @@ export class InteractiveMode {
 			const controller = new AbortController();
 			const timeout = setTimeout(() => controller.abort(), 15_000);
 			void refreshModelCatalogs(this.session.modelRuntime, controller.signal)
-				.then(() => this.updateAvailableProviderCount())
+				.then(() => {
+					this.updateAvailableProviderCount();
+					this.footer.invalidate();
+					this.ui.requestRender();
+				})
 				.catch(() => {})
 				.finally(() => clearTimeout(timeout));
 		}
@@ -3326,6 +3357,10 @@ export class InteractiveMode {
 			"app.message.copy",
 			() => void this.handleCopyCommand({ flashConfirmation: true, preferSelection: true }),
 		);
+		this.defaultEditor.onAction(
+			"app.message.copyChat",
+			() => void this.handleCopyCommand({ flashConfirmation: true, format: "chat" }),
+		);
 		this.defaultEditor.onAction("app.message.followUp", () => this.handleFollowUp());
 		this.defaultEditor.onAction("app.message.dequeue", () => this.handleDequeue());
 		this.defaultEditor.onAction("app.session.new", () => this.handleClearCommand());
@@ -3447,19 +3482,15 @@ export class InteractiveMode {
 				this.editor.setText("");
 				return;
 			}
-			if (text === "/share") {
-				await this.handleShareCommand();
-				this.editor.setText("");
-				return;
-			}
-			if (text === "/bug" || text.startsWith("/bug ")) {
-				const hint = text.slice("/bug".length).trim();
-				this.editor.setText("");
-				await this.handleBugCommand(hint ? hint : undefined);
-				return;
-			}
-			if (text === "/copy") {
-				await this.handleCopyCommand();
+			if (text === "/copy" || text.startsWith("/copy ")) {
+				const arg = text.slice("/copy".length).trim().toLowerCase();
+				if (arg === "" || arg === "raw" || arg === "md" || arg === "markdown") {
+					await this.handleCopyCommand({ flashConfirmation: true, format: "markdown" });
+				} else if (arg === "chat" || arg === "plain" || arg === "teams" || arg === "whatsapp") {
+					await this.handleCopyCommand({ flashConfirmation: true, format: "chat" });
+				} else {
+					this.showWarning("Usage: /copy [chat]");
+				}
 				this.editor.setText("");
 				return;
 			}
@@ -3493,11 +3524,6 @@ export class InteractiveMode {
 				await this.handleCloneCommand();
 				return;
 			}
-			if (text === "/tree") {
-				this.showTreeSelector();
-				this.editor.setText("");
-				return;
-			}
 			if (text === "/trust") {
 				this.showTrustSelector();
 				this.editor.setText("");
@@ -3512,6 +3538,21 @@ export class InteractiveMode {
 			if (text === "/logout") {
 				this.showOAuthSelector("logout");
 				this.editor.setText("");
+				return;
+			}
+			if (text === "/usage" || text.startsWith("/usage ")) {
+				const usageArgs = text.startsWith("/usage ") ? text.slice(7).trim() : "";
+				this.editor.setText("");
+				this.showStatus("Fetching provider usage & history...");
+				try {
+					const data = await fetchUnifiedUsageData(this.session.modelRuntime, {
+						args: usageArgs,
+						currentSessionFile: this.sessionManager.getSessionFile(),
+					});
+					this.showRichComponent(createUnifiedUsageComponent(data));
+				} catch (error) {
+					this.showWarning(`Usage check failed: ${error instanceof Error ? error.message : String(error)}`);
+				}
 				return;
 			}
 			if (text === "/new") {
@@ -3631,6 +3672,11 @@ export class InteractiveMode {
 
 		switch (event.type) {
 			case "agent_start":
+				this.footer.startActive();
+				this.footer.setActivity("thinking");
+				this.runLlmDurationMs = 0;
+				this.turnStartedAt = undefined;
+				this.assistantStartedAt = undefined;
 				this.pendingTools.clear();
 				// Restore main escape handler if retry handler is still active
 				// (retry success event fires later, but we need main handler now)
@@ -3641,6 +3687,9 @@ export class InteractiveMode {
 				break;
 
 			case "turn_start":
+				this.footer.setActivity("thinking");
+				this.turnStartedAt = performance.now();
+				this.assistantStartedAt = undefined;
 				if (this.settingsManager.getShowTerminalProgress()) {
 					this.ui.terminal.setProgress(true);
 				}
@@ -3724,6 +3773,8 @@ export class InteractiveMode {
 					this.updatePendingMessagesDisplay();
 					this.ui.requestRender();
 				} else if (event.message.role === "assistant") {
+					this.assistantStartedAt = performance.now();
+					this.footer.recordMessageStart();
 					this.streamingComponent = new AssistantMessageComponent(
 						undefined,
 						this.hideThinkingBlock,
@@ -3740,6 +3791,17 @@ export class InteractiveMode {
 				break;
 
 			case "message_update":
+				if (event.message.role === "assistant") {
+					this.footer.recordMessageUpdate();
+					const lastBlock = event.message.content[event.message.content.length - 1];
+					if (lastBlock?.type === "thinking") {
+						this.footer.setActivity("thinking");
+					} else if (lastBlock?.type === "text") {
+						this.footer.setActivity("responding");
+					} else if (lastBlock?.type === "toolCall") {
+						this.footer.setActivity(`preparing ${lastBlock.name}`);
+					}
+				}
 				if (this.streamingComponent && event.message.role === "assistant") {
 					this.streamingMessage = event.message;
 					this.streamingComponent.updateContent(this.streamingMessage, true);
@@ -3777,6 +3839,15 @@ export class InteractiveMode {
 
 			case "message_end":
 				if (event.message.role === "user") break;
+				if (event.message.role === "assistant") {
+					const start = this.turnStartedAt ?? this.assistantStartedAt;
+					if (start !== undefined) {
+						this.runLlmDurationMs += Math.max(0, performance.now() - start);
+					}
+					this.turnStartedAt = undefined;
+					this.assistantStartedAt = undefined;
+					this.footer.recordMessageEnd(event.message.usage.output);
+				}
 				if (this.streamingComponent && event.message.role === "assistant") {
 					this.streamingMessage = event.message;
 					let errorMessage: string | undefined;
@@ -3824,6 +3895,7 @@ export class InteractiveMode {
 			case "tool_execution_start": {
 				// Nested calls (from codemode scripts) are shown inside their parent's row.
 				if (event.parentToolCallId) break;
+				this.footer.setActivity(describeToolActivity(event.toolName, event.args));
 				let component = this.pendingTools.get(event.toolCallId);
 				if (!component) {
 					component = new ToolExecutionComponent(
@@ -3858,17 +3930,22 @@ export class InteractiveMode {
 			}
 
 			case "tool_execution_end": {
+				this.footerDataProvider.scheduleGitStatusRefresh();
 				if (event.isError) this.maybeShowInstallChangeWarning();
 				const component = this.pendingTools.get(event.toolCallId);
 				if (component) {
 					component.updateResult({ ...event.result, isError: event.isError, durationMs: event.durationMs });
 					this.pendingTools.delete(event.toolCallId);
+					if (this.pendingTools.size === 0) {
+						this.footer.setActivity("thinking");
+					}
 					this.ui.requestRender();
 				}
 				break;
 			}
 
-			case "agent_end":
+			case "agent_end": {
+				this.footer.stopActive();
 				if (this.settingsManager.getShowTerminalProgress()) {
 					this.ui.terminal.setProgress(false);
 				}
@@ -3880,10 +3957,21 @@ export class InteractiveMode {
 				}
 				this.pendingTools.clear();
 
+				const summary = formatResponseSummary(event.messages, this.runLlmDurationMs);
+				if (summary) {
+					this.chatContainer.addChild(new Spacer(1));
+					this.chatContainer.addChild(new ThemedText(() => theme.fg("dim", summary), this.outputPad, 0));
+				}
+				this.runLlmDurationMs = 0;
+				this.turnStartedAt = undefined;
+				this.assistantStartedAt = undefined;
+
 				this.ui.requestRender();
 				break;
+			}
 
 			case "agent_settled":
+				this.footerDataProvider.refreshGitStatus();
 				// The session records deferred user bash results when the run settles; show them there too.
 				this.flushPendingBashComponents();
 				this.ui.requestRender();
@@ -3891,6 +3979,7 @@ export class InteractiveMode {
 				break;
 
 			case "compaction_start": {
+				this.footer.setActivity("compacting context");
 				if (this.settingsManager.getShowTerminalProgress()) {
 					this.ui.terminal.setProgress(true);
 				}
@@ -3911,6 +4000,7 @@ export class InteractiveMode {
 			}
 
 			case "compaction_end": {
+				this.footer.setActivity(undefined);
 				if (this.settingsManager.getShowTerminalProgress()) {
 					this.ui.terminal.setProgress(false);
 				}
@@ -3963,6 +4053,7 @@ export class InteractiveMode {
 			}
 
 			case "auto_retry_start": {
+				this.footer.setActivity(`retrying (${event.attempt}/${event.maxAttempts})`);
 				// Set up escape to abort retry
 				this.retryEscapeHandler = this.defaultEditor.onEscape;
 				this.defaultEditor.onEscape = () => {
@@ -3976,6 +4067,7 @@ export class InteractiveMode {
 			}
 
 			case "auto_retry_end": {
+				this.footer.setActivity(event.success ? "thinking" : undefined);
 				// Restore escape handler
 				if (this.retryEscapeHandler) {
 					this.defaultEditor.onEscape = this.retryEscapeHandler;
@@ -4073,6 +4165,28 @@ export class InteractiveMode {
 		this.chatContainer.addChild(text);
 		this.lastStatusSpacer = spacer;
 		this.lastStatusText = text;
+		this.ui.requestRender();
+	}
+
+	/**
+	 * Render a pre-styled multi-line report (e.g. /usage) without dimming it.
+	 * Replaces an immediately preceding transient status line (like "Fetching...")
+	 * and clears status tracking so later status lines do not overwrite the report.
+	 */
+	private showRichComponent(component: Component): void {
+		const children = this.chatContainer.children;
+		const last = children.length > 0 ? children[children.length - 1] : undefined;
+		const secondLast = children.length > 1 ? children[children.length - 2] : undefined;
+
+		if (last && secondLast && last === this.lastStatusText && secondLast === this.lastStatusSpacer) {
+			this.chatContainer.removeChild(last);
+		} else {
+			this.chatContainer.addChild(new Spacer(1));
+		}
+
+		this.chatContainer.addChild(component);
+		this.lastStatusSpacer = undefined;
+		this.lastStatusText = undefined;
 		this.ui.requestRender();
 	}
 
@@ -4820,6 +4934,7 @@ export class InteractiveMode {
 				this.showStatus(msg);
 			} else {
 				this.footer.invalidate();
+				this.refreshFooterAccountIdentity();
 				this.updateEditorBorderColor();
 				const thinkingStr =
 					result.model.reasoning && result.thinkingLevel !== "off" ? ` (thinking: ${result.thinkingLevel})` : "";
@@ -5484,6 +5599,7 @@ export class InteractiveMode {
 			try {
 				await this.session.setModel(model, { persist: false });
 				this.footer.invalidate();
+				this.refreshFooterAccountIdentity();
 				this.updateEditorBorderColor();
 				this.showStatus(`Model: ${model.id}`);
 				void this.maybeWarnAboutAnthropicSubscriptionAuth(model);
@@ -5530,6 +5646,22 @@ export class InteractiveMode {
 		return findExactModelReferenceMatch(searchTerm, [...this.session.modelRuntime.getAvailableSnapshot()]);
 	}
 
+	private footerAccountSeq = 0;
+
+	/** Refresh the footer's active provider account label (email or middle-masked token). */
+	private refreshFooterAccountIdentity(): void {
+		const providerId = this.session.model?.provider;
+		const seq = ++this.footerAccountSeq;
+		if (!providerId) {
+			this.footer.setAccountLabel(undefined);
+			return;
+		}
+		void resolveProviderAccountLabel(this.session.modelRuntime, providerId).then((label) => {
+			if (seq !== this.footerAccountSeq) return;
+			this.footer.setAccountLabel(label);
+		});
+	}
+
 	/** Update the footer's available provider count from the current snapshot without refreshing catalogs. */
 	private updateAvailableProviderCount(): void {
 		const models =
@@ -5538,6 +5670,7 @@ export class InteractiveMode {
 				: this.session.modelRuntime.getAvailableSnapshot();
 		const uniqueProviders = new Set(models.map((model) => model.provider));
 		this.footerDataProvider.setAvailableProviderCount(uniqueProviders.size);
+		this.refreshFooterAccountIdentity();
 	}
 
 	private async maybeWarnAboutAnthropicSubscriptionAuth(
@@ -6381,19 +6514,13 @@ export class InteractiveMode {
 			if (isUnknownModel(previousModel)) {
 				const availableModels = this.session.modelRuntime.getAvailableSnapshot();
 				const providerModels = availableModels.filter((model) => model.provider === providerId);
-				// Matches LLAMA_PROVIDER_ID from extensions/llama/provider.ts; kept inline to avoid coupling interactive mode to the built-in extension.
-				if (providerId === "llama.cpp") {
-					selectionError = llamaCppPostLoginGuidance(actionLabel, providerModels.length);
-				} else if (!hasDefaultModelProvider(providerId)) {
+				if (!hasDefaultModelProvider(providerId)) {
 					selectionError = `${actionLabel}, but no default model is configured for provider "${providerId}". Use /model to select a model.`;
 				} else if (providerModels.length === 0) {
 					selectionError = `${actionLabel}, but no models are available for that provider. Use /model to select a model.`;
 				} else {
 					const defaultModelId = defaultModelPerProvider[providerId];
-					// Radius catalogs vary by account; prefer balanced, then use catalog order.
-					selectedModel =
-						providerModels.find((model) => model.id === defaultModelId) ??
-						(providerId === "radius" ? providerModels[0] : undefined);
+					selectedModel = providerModels.find((model) => model.id === defaultModelId) ?? providerModels[0];
 					if (!selectedModel) {
 						selectionError = `${actionLabel}, but its default model "${defaultModelId}" is not available. Use /model to select a model.`;
 					} else {
@@ -6798,17 +6925,14 @@ export class InteractiveMode {
 
 	private async handleExportCommand(text: string): Promise<void> {
 		const outputPath = this.getPathCommandArgument(text, "/export");
+		if (outputPath && !outputPath.endsWith(".jsonl")) {
+			this.showError("Only JSONL export is supported. Use /export [path.jsonl]");
+			return;
+		}
 
 		try {
-			if (outputPath?.endsWith(".jsonl")) {
-				const filePath = this.session.exportToJsonl(outputPath);
-				this.showStatus(`Session exported to: ${filePath}`);
-			} else {
-				const filePath = await this.session.exportToHtml(outputPath, {
-					themeName: theme.name,
-				});
-				this.showStatus(`Session exported to: ${filePath}`);
-			}
+			const filePath = this.session.exportToJsonl(outputPath);
+			this.showStatus(`Session exported to: ${filePath}`);
 		} catch (error: unknown) {
 			this.showError(`Failed to export session: ${error instanceof Error ? error.message : "Unknown error"}`);
 		}
@@ -6890,36 +7014,12 @@ export class InteractiveMode {
 		}
 	}
 
-	private async handleShareCommand(): Promise<void> {
-		await shareSession({
-			session: this.session,
-			ui: this.ui,
-			editorContainer: this.editorContainer,
-			editor: this.editor,
-			showStatus: (message) => this.showStatus(message),
-			showError: (message) => this.showError(message),
-		});
-	}
-
-	private async handleBugCommand(hint: string | undefined): Promise<void> {
-		await reportBug(
-			{
-				session: this.session,
-				ui: this.ui,
-				editorContainer: this.editorContainer,
-				editor: this.editor,
-				keybindings: this.keybindings,
-				showStatus: (message) => this.showStatus(message),
-				showError: (message) => this.showError(message),
-			},
-			hint,
-		);
-	}
-
 	private async handleCopyCommand(
-		options: { flashConfirmation?: boolean; preferSelection?: boolean } = {},
+		options: { flashConfirmation?: boolean; preferSelection?: boolean; format?: "markdown" | "chat" } = {},
 	): Promise<void> {
+		const format = options.format ?? "markdown";
 		if (
+			format === "markdown" &&
 			options.preferSelection &&
 			this.ui instanceof TuiAltScreen &&
 			!this.ui.getCopyOnSelect() &&
@@ -6929,18 +7029,25 @@ export class InteractiveMode {
 			return;
 		}
 
-		const text = this.session.getLastAssistantText();
-		if (!text) {
+		const rawText = this.session.getLastAssistantText();
+		if (!rawText) {
 			this.showError("No agent messages to copy yet.");
 			return;
 		}
 
+		const text = format === "chat" ? formatForChat(rawText) : rawText;
+		const toast = format === "chat" ? "Copied (chat-friendly)!" : "Copied (Markdown)!";
+		const status =
+			format === "chat"
+				? "Copied last agent message (chat-friendly for WhatsApp/Teams)"
+				: "Copied last agent message (Markdown)";
+
 		try {
 			await copyToClipboard(text);
 			if (options.flashConfirmation && this.ui instanceof TuiAltScreen) {
-				this.ui.flash("Copied!");
+				this.ui.flash(toast);
 			} else {
-				this.showStatus("Copied last agent message to clipboard");
+				this.showStatus(status);
 			}
 		} catch (error) {
 			this.showError(error instanceof Error ? error.message : String(error));

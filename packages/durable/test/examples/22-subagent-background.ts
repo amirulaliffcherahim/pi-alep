@@ -12,8 +12,8 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, FauxResponseStep } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import {
 	AssistantEntry,
@@ -214,9 +214,9 @@ const SubagentTools = defineExtension({ name: "subagent-tools", tasks: [Anchor, 
 // ─── Host setup ─────────────────────────────────────────────────────────────
 
 const models = createModels();
-let model = { provider: "openai", modelId: "gpt-6-sol" };
+let model = { provider: "deepseek", modelId: "gpt-6-sol" };
 if (process.env.OPENAI_API_KEY !== undefined) {
-	models.setProvider(openaiProvider());
+	models.setProvider(deepseekProvider());
 } else {
 	// The main agent and the subagent share one scripted model, which answers each request by its last message.
 	// It streams its answers at 50 tokens per second, like a slow real model.

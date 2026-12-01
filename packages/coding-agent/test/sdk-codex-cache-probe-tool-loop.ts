@@ -281,7 +281,7 @@ async function main(): Promise<void> {
 	const authStorage = AuthStorage.create();
 	const modelRegistry = await createModelRegistry(authStorage);
 
-	const model = getModel("openai-codex", "gpt-6.1-sol");
+	const model = getModel("deepseek", "deepseek-flash");
 	if (!model) {
 		throw new Error("Model openai-codex/gpt-6.1-sol not found");
 	}

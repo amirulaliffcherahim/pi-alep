@@ -3,7 +3,7 @@
 //   node --conditions=source --experimental-strip-types test/examples/15-real-model.ts
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import {
 	AssistantEntry,
 	createRegistry,
@@ -17,7 +17,7 @@ import {
 const context = BACKGROUND_CONTEXT;
 
 // Production code passes a Models collection with real providers; the Harness
-// never talks to a provider any other way. openaiProvider() reads
+// never talks to a provider any other way. deepseekProvider() reads
 // OPENAI_API_KEY from the environment. While the answer streams, generation
 // commits throttled partials to the conversation's pi.live document. Watching
 // that document streams the answer; the watch sees only committed values.
@@ -25,7 +25,7 @@ if (process.env.OPENAI_API_KEY === undefined) {
 	console.log("skipped: OPENAI_API_KEY is not set");
 } else {
 	const models = createModels();
-	models.setProvider(openaiProvider());
+	models.setProvider(deepseekProvider());
 	const registry = createRegistry();
 	registry.install(
 		defineExtension({
@@ -35,7 +35,7 @@ if (process.env.OPENAI_API_KEY === undefined) {
 	);
 	const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
 	const root = await harness.root(context, {
-		agent: { model: { provider: "openai", modelId: "gpt-6-sol" }, thinkingLevel: "high" },
+		agent: { model: { provider: "deepseek", modelId: "gpt-6-sol" }, thinkingLevel: "high" },
 	});
 	const liveWatch = (await harness.watchDoc(LiveDoc, root.id, context))!;
 	// Print only what each committed partial adds to the text printed so far.

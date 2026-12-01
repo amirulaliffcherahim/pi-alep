@@ -144,7 +144,8 @@ for (const entry of [
 	join(codingAgentDistDir, "utils", "image-resize-worker.js"),
 	join(codingAgentDistDir, "extensions", "codemode", "worker.js"),
 	join(aiDistDir, "api", "bedrock-converse-stream.js"),
-	join(aiDistDir, "auth", "oauth", "anthropic.js"),
+	join(aiDistDir, "auth", "oauth", "agy.js"),
+	join(aiDistDir, "auth", "oauth", "vibe.js"),
 ]) {
 	if (!existsSync(entry)) {
 		throw new Error(`Bundle input is missing: ${relative(repoRoot, entry)}. Build the workspace packages first.`);
@@ -179,6 +180,8 @@ if (dirname(bedrockLoaderOutput) !== dirname(oauthLoaderOutput)) {
 // worker URL, so the main bundle cannot follow them. Emit one self-contained
 // file per implementation beside the code that resolves it.
 const lazyEntryPoints = {
+	agy: join(aiDistDir, "auth", "oauth", "agy.js"),
+	vibe: join(aiDistDir, "auth", "oauth", "vibe.js"),
 	anthropic: join(aiDistDir, "auth", "oauth", "anthropic.js"),
 	"bedrock-converse-stream": join(aiDistDir, "api", "bedrock-converse-stream.js"),
 	"github-copilot": join(aiDistDir, "auth", "oauth", "github-copilot.js"),

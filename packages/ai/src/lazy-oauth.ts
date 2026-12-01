@@ -10,6 +10,8 @@ import { registerBundledOAuthFlowLoaders } from "./auth/oauth/load.ts";
  */
 export function registerLazyOAuthFlows(): void {
 	registerBundledOAuthFlowLoaders({
+		agy: async () => (await import("./auth/oauth/agy.ts")).agyOAuth,
+		vibe: async () => (await import("./auth/oauth/vibe.ts")).vibeOAuth,
 		anthropic: async () => (await import("./auth/oauth/anthropic.ts")).anthropicOAuth,
 		openaiCodex: async () => (await import("./auth/oauth/openai-codex.ts")).openaiCodexOAuth,
 		openaiChatGPT: async () => (await import("./auth/oauth/openai-chatgpt.ts")).openaiChatGPTOAuth,

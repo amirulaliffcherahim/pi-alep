@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { NodeExecutionEnv } from "../../src/env/node.ts";
 import { createRegistry, defineExtension, Harness, MemoryStorage, type Storage, section } from "../../src/index.ts";
 import { openNodeJsonlStorage } from "../../src/storage/jsonl/node.ts";
@@ -44,9 +44,9 @@ if (storageKind === "sqlite") {
 const print = (value: unknown): void => void process.stdout.write(`${JSON.stringify(value)}\n`);
 
 const models = createModels();
-let model = { provider: "openai", modelId: "gpt-6-sol" };
+let model = { provider: "deepseek", modelId: "gpt-6-sol" };
 if (process.env.OPENAI_API_KEY !== undefined) {
-	models.setProvider(openaiProvider());
+	models.setProvider(deepseekProvider());
 } else {
 	const faux = fauxProvider({ tokensPerSecond: 200 });
 	models.setProvider(faux.provider);

@@ -15,6 +15,8 @@ const importOAuthModule = (specifier: string): Promise<unknown> => {
 };
 
 type OAuthFlowLoaders = {
+	agy: () => OAuthAuth | Promise<OAuthAuth>;
+	vibe: () => OAuthAuth | Promise<OAuthAuth>;
 	anthropic: () => OAuthAuth | Promise<OAuthAuth>;
 	openaiCodex: () => OAuthAuth | Promise<OAuthAuth>;
 	openaiChatGPT: () => OAuthAuth | Promise<OAuthAuth>;
@@ -32,6 +34,16 @@ let bundledLoaders: OAuthFlowLoaders | undefined;
 export function registerBundledOAuthFlowLoaders(loaders: OAuthFlowLoaders): void {
 	bundledLoaders = loaders;
 }
+
+export const loadAgyOAuth = async (): Promise<OAuthAuth> => {
+	if (bundledLoaders) return bundledLoaders.agy();
+	return ((await importOAuthModule("./agy.ts")) as { agyOAuth: OAuthAuth }).agyOAuth;
+};
+
+export const loadVibeOAuth = async (): Promise<OAuthAuth> => {
+	if (bundledLoaders) return bundledLoaders.vibe();
+	return ((await importOAuthModule("./vibe.ts")) as { vibeOAuth: OAuthAuth }).vibeOAuth;
+};
 
 export const loadAnthropicOAuth = async (): Promise<OAuthAuth> => {
 	if (bundledLoaders) return bundledLoaders.anthropic();

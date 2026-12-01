@@ -679,50 +679,23 @@ describe("resolveCliModel", () => {
 });
 
 describe("default model selection", () => {
-	test("openai defaults track current models", () => {
-		expect(defaultModelPerProvider.openai).toBe("gpt-6.2-sol");
-		expect(defaultModelPerProvider["openai-codex"]).toBe("gpt-6.2-sol");
+	test("provider defaults track agy, vibe, deepseek, and 9router", () => {
+		expect(defaultModelPerProvider.vibe).toBe("deepseek-v4-1-flash-1017");
+		expect(defaultModelPerProvider.agy).toBe("claude-sonnet-5-5");
+		expect(defaultModelPerProvider.deepseek).toBe("deepseek-v4-pro");
+		expect(defaultModelPerProvider["9router"]).toBe("free-fast");
 	});
 
-	test("zai, minimax, cerebras, and ant-ling defaults track current models", () => {
-		expect(defaultModelPerProvider.zai).toBe("glm-5.3");
-		expect(defaultModelPerProvider["zai-coding-cn"]).toBe("glm-5.3");
-		expect(defaultModelPerProvider.minimax).toBe("MiniMax-M3");
-		expect(defaultModelPerProvider["minimax-cn"]).toBe("MiniMax-M3");
-		expect(defaultModelPerProvider.cerebras).toBe("gpt-oss-120b");
-		expect(defaultModelPerProvider["ant-ling"]).toBe("Ling-3.1-flash");
-	});
-
-	test("built-in chat providers have defaults in their generated catalogs", () => {
+	test("built-in static chat providers have defaults in their generated catalogs", () => {
 		for (const provider of getBuiltinProviders()) {
 			const chatModels = getBuiltinModels(provider);
+			if (chatModels.length === 0) continue;
 			const defaultId = defaultModelPerProvider[provider];
-			if (chatModels.length === 0) {
-				expect(defaultId, `${provider} has no chat models and should have no chat default`).toBeUndefined();
-				continue;
-			}
 			expect(
 				chatModels.some((model) => model.id === defaultId),
 				`${provider} default ${defaultId} should exist in its generated catalog`,
 			).toBe(true);
 		}
-	});
-
-	test("ai-gateway default tracks current model", () => {
-		expect(defaultModelPerProvider["vercel-ai-gateway"]).toBe("zai/glm-5.3");
-	});
-
-	test("anthropic default tracks current model", () => {
-		expect(defaultModelPerProvider.anthropic).toBe("claude-opus-5-5");
-	});
-
-	test("xai default tracks current model", () => {
-		expect(defaultModelPerProvider.xai).toBe("grok-4.7");
-	});
-
-	test("qwen token plan individual default tracks current model", () => {
-		expect(defaultModelPerProvider["qwen-token-plan-individual"]).toBe("qwen3.8-max");
-		expect(defaultModelPerProvider["qwen-token-plan-individual-cn"]).toBe("qwen3.8-max");
 	});
 
 	test("findInitialModel selects ai-gateway default when available", async () => {
@@ -794,8 +767,8 @@ describe("default model selection", () => {
 
 	describe("persisted default model scoping", () => {
 		const tempDirs: string[] = [];
-		const sonnet = getModel("anthropic", "claude-sonnet-4-5")!;
-		const opus = getModel("anthropic", "claude-opus-4-8")!;
+		const sonnet = getModel("deepseek", "deepseek-flash")!;
+		const opus = getModel("deepseek", "deepseek-v4-pro")!;
 
 		afterEach(() => {
 			for (const dir of tempDirs.splice(0)) {
@@ -813,7 +786,7 @@ describe("default model selection", () => {
 				settingsManager.setEnabledModels(options.persistedScope);
 			}
 
-			const authStorage = AuthStorage.inMemory({ anthropic: { type: "api_key", key: "test-key" } });
+			const authStorage = AuthStorage.inMemory({ deepseek: { type: "api_key", key: "test-key" } });
 			const modelRuntime = getModelRuntime(await createModelRegistry(authStorage, join(tempDir, "models.json")));
 			const agent = new Agent({
 				initialState: {

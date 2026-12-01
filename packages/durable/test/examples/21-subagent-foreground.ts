@@ -9,8 +9,8 @@ import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, FauxResponseStep } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { obj, str } from "@earendil-works/pi-schema";
 import {
 	AssistantEntry,
@@ -81,9 +81,9 @@ const Subagent: Extension = defineExtension({
 // ─── Host setup ─────────────────────────────────────────────────────────────
 
 const models = createModels();
-let model = { provider: "openai", modelId: "gpt-6-sol" };
+let model = { provider: "deepseek", modelId: "gpt-6-sol" };
 if (process.env.OPENAI_API_KEY !== undefined) {
-	models.setProvider(openaiProvider());
+	models.setProvider(deepseekProvider());
 } else {
 	// The parent delegates, the child answers, and the parent reports.
 	const faux = fauxProvider();

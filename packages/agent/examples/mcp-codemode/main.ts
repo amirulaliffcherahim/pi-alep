@@ -9,7 +9,7 @@
 
 import { Agent } from "@earendil-works/pi-agent-core";
 import { createModels } from "@earendil-works/pi-ai";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { McpClient, StdioTransport } from "@earendil-works/pi-mcp";
 import { createCodemodeTool, createMcpTools, createNestedToolRunner } from "./tools.ts";
 
@@ -20,8 +20,8 @@ if (!command) {
 }
 
 const models = createModels();
-models.setProvider(anthropicProvider());
-const model = models.getModel("anthropic", "claude-sonnet-4-6");
+models.setProvider(deepseekProvider());
+const model = models.getModel("deepseek", "deepseek-flash");
 if (!model) throw new Error("Model not found");
 
 const client = new McpClient({ name: "pi-agent-example", version: "1.0.0" });

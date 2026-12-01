@@ -63,7 +63,11 @@ const APP_KEYBINDINGS = {
 	},
 	"app.message.copy": {
 		defaultKeys: "ctrl+x",
-		description: "Copy selection or last assistant message",
+		description: "Copy selection or last assistant message (raw Markdown)",
+	},
+	"app.message.copyChat": {
+		defaultKeys: windowsKeybindings ? "alt+y" : "shift+ctrl+x",
+		description: "Copy last assistant message as chat-friendly plain text (WhatsApp/Teams)",
 	},
 	"app.message.followUp": {
 		defaultKeys: windowsKeybindings ? "ctrl+q" : "alt+enter",

@@ -2,6 +2,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { AgentSession } from "../src/core/agent-session.ts";
 import type { ReadonlyFooterDataProvider } from "../src/core/footer-data-provider.ts";
+import { maskTokenMiddle } from "../src/core/usage.ts";
 import { FooterComponent, formatCwdForFooter } from "../src/modes/interactive/components/footer.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
@@ -207,17 +208,17 @@ describe("FooterComponent width handling", () => {
 		const footer = new FooterComponent(session, createFooterData(1));
 
 		const statsLine = stripAnsi(footer.render(120)[1]);
-		expect(statsLine).toContain("$1.250");
+		expect(statsLine).toContain("$ 1.250");
 	});
 
 	it("updates cached usage totals after an entry is appended", () => {
 		const usage = { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.5 } };
 		const session = createSession({ sessionName: "", usage });
 		const footer = new FooterComponent(session, createFooterData(1));
-		expect(stripAnsi(footer.render(120)[1])).toContain("$0.500");
+		expect(stripAnsi(footer.render(120)[1])).toContain("$ 0.500");
 
 		session.sessionManager.getEntries().push({ type: "message", message: { role: "assistant", usage } } as never);
-		expect(stripAnsi(footer.render(120)[1])).toContain("$1.000");
+		expect(stripAnsi(footer.render(120)[1])).toContain("$ 1.000");
 	});
 
 	it("shows the latest cache hit rate when cache usage is present", () => {
@@ -234,7 +235,7 @@ describe("FooterComponent width handling", () => {
 		const footer = new FooterComponent(session, createFooterData(1));
 
 		const statsLine = stripAnsi(footer.render(120)[1]);
-		expect(statsLine).toContain("CH25.0%");
+		expect(statsLine).toContain("↺ 25.0%");
 	});
 
 	it("marks Kimi Coding costs as subscription estimates", () => {
@@ -251,14 +252,18 @@ describe("FooterComponent width handling", () => {
 		});
 		const footer = new FooterComponent(session, createFooterData(1));
 
-		expect(stripAnsi(footer.render(120)[1])).toContain("$1.234 (sub)");
+		const line = stripAnsi(footer.render(120)[1]);
+		expect(line).toContain("$ 1.234");
+		expect(line).not.toContain("(sub)");
 	});
 
-	it("marks explicitly identified subscription auth", () => {
+	it("omits (sub) suffix for subscription auth", () => {
 		const session = createSession({ sessionName: "", provider: "anthropic", usingSubscription: true });
 		const footer = new FooterComponent(session, createFooterData(1));
 
-		expect(stripAnsi(footer.render(120)[1])).toContain("$0.000 (sub)");
+		const line = stripAnsi(footer.render(120)[1]);
+		expect(line).toContain("$ 0.000");
+		expect(line).not.toContain("(sub)");
 	});
 
 	it("does not mark generic OAuth sign-in as a subscription", () => {
@@ -276,7 +281,33 @@ describe("FooterComponent width handling", () => {
 		const footer = new FooterComponent(session, createFooterData(1));
 		const stats = stripAnsi(footer.render(120)[1]);
 
-		expect(stats).toContain("$1.234");
+		expect(stats).toContain("$ 1.234");
 		expect(stats).not.toContain("(sub)");
+	});
+
+	it("renders pi-footer stats placeholders, mode badge, and account label on fresh sessions", () => {
+		const session = createSession({ sessionName: "" });
+		const footer = new FooterComponent(session, createFooterData(1));
+		footer.setAccountLabel("alice@example.com");
+
+		const [line1, line2] = footer.render(120).map(stripAnsi);
+		expect(line1).toContain("alice@example.com");
+		expect(line1).toContain("yolo");
+		expect(line2).toContain("↑ 0");
+		expect(line2).toContain("↓ 0");
+		expect(line2).toContain("↺ —");
+		expect(line2).toContain("⚡ —");
+		expect(line2).toContain("$ 0.000");
+
+		footer.setModeLabel("normal");
+		expect(stripAnsi(footer.render(120)[0])).toContain("normal");
+	});
+});
+
+describe("maskTokenMiddle", () => {
+	it("masks the middle of tokens and hides short values", () => {
+		expect(maskTokenMiddle("sk-1234567890abcd")).toBe("sk-1*****abcd");
+		expect(maskTokenMiddle("short")).toBe("*****");
+		expect(maskTokenMiddle("   ")).toBe("");
 	});
 });

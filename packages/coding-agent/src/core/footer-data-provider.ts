@@ -1,6 +1,6 @@
 import { type ExecFileException, execFile, spawnSync } from "child_process";
 import { existsSync, type FSWatcher, readFileSync, type Stats, statSync, unwatchFile, watchFile } from "fs";
-import { dirname, join, resolve } from "path";
+import { basename, dirname, join, resolve } from "path";
 import { closeWatcher, FS_WATCH_RETRY_DELAY_MS, watchWithErrorHandler } from "../utils/fs-watch.ts";
 import { isWSL } from "../utils/wsl.ts";
 
@@ -81,6 +81,83 @@ function resolveBranchWithGitAsync(repoDir: string): Promise<string | null> {
 	});
 }
 
+export function parseDiffNumstat(output: string): { inserted: number; deleted: number } {
+	let inserted = 0;
+	let deleted = 0;
+	for (const line of output.split(/\r?\n/)) {
+		if (!line) continue;
+		const parts = line.split("\t");
+		if (parts.length < 2) continue;
+		const ins = Number.parseInt(parts[0], 10);
+		const del = Number.parseInt(parts[1], 10);
+		if (!Number.isNaN(ins)) inserted += ins;
+		if (!Number.isNaN(del)) deleted += del;
+	}
+	return { inserted, deleted };
+}
+
+function execGitAsync(repoDir: string, args: string[]): Promise<string | null> {
+	return new Promise((resolvePromise) => {
+		execFile(
+			"git",
+			["--no-optional-locks", ...args],
+			{
+				cwd: repoDir,
+				encoding: "utf8",
+			},
+			(error: ExecFileException | null, stdout: string) => {
+				if (error) {
+					resolvePromise(null);
+					return;
+				}
+				resolvePromise(stdout);
+			},
+		);
+	});
+}
+
+function readGitOperationSync(gitDir: string): string | undefined {
+	const readText = (file: string): string | undefined => {
+		try {
+			return readFileSync(file, "utf8").trim();
+		} catch {
+			return undefined;
+		}
+	};
+	const progress = (current: string | undefined, total: string | undefined): string => {
+		const c = Number.parseInt(current ?? "", 10);
+		const t = Number.parseInt(total ?? "", 10);
+		return c > 0 && t > 0 ? ` ${c}/${t}` : "";
+	};
+	const rebaseMergeCurrent = readText(join(gitDir, "rebase-merge", "msgnum"));
+	if (rebaseMergeCurrent !== undefined) {
+		return `REBASE${progress(rebaseMergeCurrent, readText(join(gitDir, "rebase-merge", "end")))}`;
+	}
+	const rebaseApplyCurrent = readText(join(gitDir, "rebase-apply", "next"));
+	if (rebaseApplyCurrent !== undefined) {
+		const isAm = existsSync(join(gitDir, "rebase-apply", "applying"));
+		return `${isAm ? "AM" : "REBASE"}${progress(rebaseApplyCurrent, readText(join(gitDir, "rebase-apply", "last")))}`;
+	}
+	if (existsSync(join(gitDir, "MERGE_HEAD"))) return "MERGING";
+	if (existsSync(join(gitDir, "CHERRY_PICK_HEAD"))) return "CHERRY-PICKING";
+	if (existsSync(join(gitDir, "REVERT_HEAD"))) return "REVERTING";
+	if (existsSync(join(gitDir, "BISECT_LOG"))) return "BISECTING";
+	return undefined;
+}
+
+async function resolveGitStatusAsync(repoDir: string, gitDir: string): Promise<string> {
+	const [diffOut, shaOut] = await Promise.all([
+		execGitAsync(repoDir, ["diff", "HEAD", "--numstat"]),
+		execGitAsync(repoDir, ["rev-parse", "--short", "HEAD"]),
+	]);
+	const operation = readGitOperationSync(gitDir);
+	const sha = shaOut?.trim() || "";
+	const { inserted, deleted } = diffOut !== null ? parseDiffNumstat(diffOut) : { inserted: 0, deleted: 0 };
+
+	const parts = [operation, `-${deleted}`, `+${inserted}`, sha || undefined].filter(Boolean);
+	return parts.length > 0 ? `[${parts.join(" ")}]` : "";
+}
+
 function isWindowsMountedRepoPath(repoDir: string): boolean {
 	return /^\/mnt\/[a-z](?:\/|$)/i.test(repoDir);
 }
@@ -96,9 +173,12 @@ function shouldPollGitHead(repoDir: string): boolean {
 export class FooterDataProvider {
 	private cwd: string;
 	private static readonly WATCH_DEBOUNCE_MS = 500;
+	private static readonly GIT_STATUS_DEBOUNCE_MS = 200;
 
 	private extensionStatuses = new Map<string, string>();
 	private cachedBranch: string | null | undefined = undefined;
+	private cachedGitStatus = "";
+	private gitStatusGeneration = 0;
 	private gitPaths: GitPaths | null | undefined = undefined;
 	private headWatcher: FSWatcher | null = null;
 	private headWatchFilePath: string | null = null;
@@ -109,6 +189,7 @@ export class FooterDataProvider {
 	private branchChangeCallbacks = new Set<() => void>();
 	private availableProviderCount = 0;
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+	private gitStatusTimer: ReturnType<typeof setTimeout> | null = null;
 	private gitWatcherRetryTimer: ReturnType<typeof setTimeout> | null = null;
 	private refreshInFlight = false;
 	private refreshPending = false;
@@ -126,6 +207,49 @@ export class FooterDataProvider {
 			this.cachedBranch = this.resolveGitBranchSync();
 		}
 		return this.cachedBranch;
+	}
+
+	/** Repository root folder name, or cwd basename when outside a git repo */
+	getRepoName(): string {
+		if (this.gitPaths) {
+			const commonName =
+				basename(this.gitPaths.commonGitDir) === ".git" ? basename(dirname(this.gitPaths.commonGitDir)) : undefined;
+			const repoName = basename(this.gitPaths.repoDir);
+			return commonName && commonName !== repoName ? commonName : repoName;
+		}
+		return basename(this.cwd) || this.cwd;
+	}
+
+	/** Compact git status badges like `[+2 ~3 ?1 ↑1]`, empty when clean or not in a repo */
+	getGitStatus(): string {
+		return this.cachedGitStatus;
+	}
+
+	/** Debounced refresh after file-mutating work, so the status badge tracks a running turn. */
+	scheduleGitStatusRefresh(): void {
+		if (this.disposed || this.gitStatusTimer) return;
+		this.gitStatusTimer = setTimeout(() => {
+			this.gitStatusTimer = null;
+			this.refreshGitStatus();
+		}, FooterDataProvider.GIT_STATUS_DEBOUNCE_MS);
+	}
+
+	/** Trigger an asynchronous git status badge refresh. */
+	refreshGitStatus(): void {
+		if (this.disposed || !this.gitPaths) {
+			this.cachedGitStatus = "";
+			return;
+		}
+		const generation = ++this.gitStatusGeneration;
+		const { repoDir, headPath } = this.gitPaths;
+		const gitDir = dirname(headPath);
+		void resolveGitStatusAsync(repoDir, gitDir).then((nextStatus) => {
+			if (this.disposed || generation !== this.gitStatusGeneration) return;
+			if (nextStatus !== this.cachedGitStatus) {
+				this.cachedGitStatus = nextStatus;
+				this.notifyBranchChange();
+			}
+		});
 	}
 
 	/** Extension status texts set via ctx.ui.setStatus() */
@@ -169,20 +293,30 @@ export class FooterDataProvider {
 		}
 
 		this.cwd = cwd;
+		if (this.gitStatusTimer) {
+			clearTimeout(this.gitStatusTimer);
+			this.gitStatusTimer = null;
+		}
 		if (this.refreshTimer) {
 			clearTimeout(this.refreshTimer);
 			this.refreshTimer = null;
 		}
 		this.clearGitWatchers();
 		this.cachedBranch = undefined;
+		this.cachedGitStatus = "";
 		this.gitPaths = findGitPaths(cwd);
 		this.setupGitWatcher();
+		this.refreshGitStatus();
 		this.notifyBranchChange();
 	}
 
 	/** Internal: cleanup */
 	dispose(): void {
 		this.disposed = true;
+		if (this.gitStatusTimer) {
+			clearTimeout(this.gitStatusTimer);
+			this.gitStatusTimer = null;
+		}
 		if (this.refreshTimer) {
 			clearTimeout(this.refreshTimer);
 			this.refreshTimer = null;
