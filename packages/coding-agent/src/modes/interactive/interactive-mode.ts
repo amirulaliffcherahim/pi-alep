@@ -129,7 +129,11 @@ import { getSourcePackageKey, type SourceInfo } from "../../core/source-info.ts"
 import { withBuiltInRenderers } from "../../core/tools/renderers/index.ts";
 import type { TruncationResult } from "../../core/tools/truncate.ts";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "../../core/trust-manager.ts";
-import { createUnifiedUsageComponent, fetchUnifiedUsageData, resolveProviderAccountLabel } from "../../core/usage.ts";
+import {
+	createInteractiveUsageComponent,
+	fetchUnifiedUsageData,
+	resolveProviderAccountLabel,
+} from "../../core/usage.ts";
 import { getUsageCostBreakdown } from "../../core/usage-totals.ts";
 import { addMcpServerConfig } from "../../extensions/mcp/config.ts";
 import { getChangelogPath, getNewEntries, normalizeChangelogLinks, parseChangelog } from "../../utils/changelog.ts";
@@ -3549,7 +3553,7 @@ export class InteractiveMode {
 						args: usageArgs,
 						currentSessionFile: this.sessionManager.getSessionFile(),
 					});
-					this.showRichComponent(createUnifiedUsageComponent(data));
+					this.showUsageOverlay(data, usageArgs);
 				} catch (error) {
 					this.showWarning(`Usage check failed: ${error instanceof Error ? error.message : String(error)}`);
 				}
@@ -4173,20 +4177,20 @@ export class InteractiveMode {
 	 * Replaces an immediately preceding transient status line (like "Fetching...")
 	 * and clears status tracking so later status lines do not overwrite the report.
 	 */
-	private showRichComponent(component: Component): void {
-		const children = this.chatContainer.children;
-		const last = children.length > 0 ? children[children.length - 1] : undefined;
-		const secondLast = children.length > 1 ? children[children.length - 2] : undefined;
-
-		if (last && secondLast && last === this.lastStatusText && secondLast === this.lastStatusSpacer) {
-			this.chatContainer.removeChild(last);
-		} else {
-			this.chatContainer.addChild(new Spacer(1));
-		}
-
-		this.chatContainer.addChild(component);
-		this.lastStatusSpacer = undefined;
-		this.lastStatusText = undefined;
+	/** Interactive `/usage` panel: tabs, scrolling, live filter cycling and refresh. */
+	private showUsageOverlay(data: Awaited<ReturnType<typeof fetchUnifiedUsageData>>, args: string): void {
+		let handle: OverlayHandle | undefined;
+		const component = createInteractiveUsageComponent(data, args, {
+			refetch: (nextArgs) =>
+				fetchUnifiedUsageData(this.session.modelRuntime, {
+					args: nextArgs,
+					currentSessionFile: this.sessionManager.getSessionFile(),
+				}),
+			close: () => handle?.hide(),
+			requestRender: () => this.ui.requestRender(),
+			keybindings: this.keybindings,
+		});
+		handle = this.ui.showOverlay(component, { width: "94%", maxHeight: "92%", margin: 1 });
 		this.ui.requestRender();
 	}
 

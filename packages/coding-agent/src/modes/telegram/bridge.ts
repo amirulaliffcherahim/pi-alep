@@ -54,6 +54,24 @@ const TELEGRAM_COMMANDS = [
 const STREAM_EDIT_INTERVAL_MS = 1200;
 const TYPING_INTERVAL_MS = 4000;
 
+/** Quick-action grid shown by /start, /help and /menu. `cmd:` callbacks run the command directly. */
+const MAIN_MENU_KEYBOARD: TelegramReplyMarkup = {
+	inline_keyboard: [
+		[
+			{ text: "📊 Status", callback_data: "cmd:status" },
+			{ text: "🆕 New session", callback_data: "cmd:new" },
+		],
+		[
+			{ text: "🧠 Model", callback_data: "cmd:model" },
+			{ text: "🗜 Compact", callback_data: "cmd:compact" },
+		],
+		[
+			{ text: "📂 Resume", callback_data: "cmd:resume" },
+			{ text: "🛑 Stop", callback_data: "cmd:stop" },
+		],
+	],
+};
+
 const TELEGRAM_SYSTEM_PROMPT = `# TELEGRAM AGENT SYSTEM RULES
 
 ## 1. PLATFORM & FORMAT CONTEXT (TELEGRAM)
@@ -387,13 +405,15 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 		const ctxText =
 			ctx && ctx.percent !== null ? `${ctx.percent.toFixed(1)}% (${ctx.tokens ?? 0}/${ctx.contextWindow})` : "n/a";
 		const sessionFile = s.sessionFile ? basename(s.sessionFile) : "(ephemeral)";
+		const running = activeTurnChatId !== undefined;
 		return [
-			`<b>pi Telegram Bridge</b>`,
-			`<b>cwd:</b> <code>${escapeTelegramHtml(rt.cwd)}</code>`,
-			`<b>model:</b> <code>${escapeTelegramHtml(model)}</code> (thinking: ${escapeTelegramHtml(s.thinkingLevel)})`,
-			`<b>context:</b> ${escapeTelegramHtml(ctxText)}`,
-			`<b>session:</b> <code>${escapeTelegramHtml(sessionFile)}</code>`,
-			`<b>state:</b> ${activeTurnChatId !== undefined ? "running" : "idle"}`,
+			`📊 <b>pi Telegram Bridge</b>`,
+			`📁 <b>cwd</b> <code>${escapeTelegramHtml(rt.cwd)}</code>`,
+			`🧠 <b>model</b> <code>${escapeTelegramHtml(model)}</code>`,
+			`🎚 <b>thinking</b> ${escapeTelegramHtml(s.thinkingLevel)}`,
+			`🧮 <b>context</b> ${escapeTelegramHtml(ctxText)}`,
+			`🗂 <b>session</b> <code>${escapeTelegramHtml(sessionFile)}</code>`,
+			`${running ? "🟡" : "🟢"} <b>state</b> ${running ? "running" : "idle"}`,
 		].join("\n");
 	};
 
@@ -403,37 +423,50 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 		const cmd = match[1].toLowerCase();
 		const arg = (match[2] ?? "").trim();
 
-		if (cmd === "start" || cmd === "help") {
+		if (cmd === "start" || cmd === "help" || cmd === "menu") {
 			const helpLines = [
-				"<b>pi Telegram Bridge</b>",
-				"Send any message (or photo/file) to talk to your laptop's pi session.",
-				"",
-				...TELEGRAM_COMMANDS.map((c) => `/${c.command} — ${escapeTelegramHtml(c.description)}`),
+				`🤖 <b>pi Telegram Bridge</b>`,
+				`Send any message, photo, or file to talk to your machine's pi session.`,
+				``,
+				`<b>Commands</b>`,
+				...TELEGRAM_COMMANDS.map((c) => `• <code>/${c.command}</code> — ${escapeTelegramHtml(c.description)}`),
+				``,
+				`<i>Tap a button below, or just type.</i>`,
 			].join("\n");
-			await client.sendMessage(chatId, helpLines, { parseMode: "HTML", replyToMessageId: messageId });
+			await sendFormattedHtml(chatId, helpLines, {
+				replyToMessageId: messageId || undefined,
+				replyMarkup: MAIN_MENU_KEYBOARD,
+			});
 			return true;
 		}
 
 		if (cmd === "status") {
 			const html = await formatStatus();
-			await client.sendMessage(chatId, html, { parseMode: "HTML", replyToMessageId: messageId });
+			await sendFormattedHtml(chatId, html, {
+				replyToMessageId: messageId || undefined,
+				replyMarkup: { inline_keyboard: [[{ text: "🔄 Refresh", callback_data: "cmd:status" }]] },
+			});
 			return true;
 		}
 
 		if (cmd === "stop") {
 			if (!runtime || activeTurnChatId === undefined) {
-				await client.sendMessage(chatId, "Nothing is running.", { replyToMessageId: messageId });
+				await sendFormattedHtml(chatId, "🤷 <b>Nothing is running.</b>", {
+					replyToMessageId: messageId || undefined,
+				});
 				return true;
 			}
 			await runtime.session.abort();
-			await client.sendMessage(chatId, "Abort requested.", { replyToMessageId: messageId });
+			await sendFormattedHtml(chatId, "🛑 <b>Abort requested.</b>", { replyToMessageId: messageId || undefined });
 			return true;
 		}
 
 		if (cmd === "new") {
 			const rt = await ensureRuntime();
 			await rt.newSession();
-			await client.sendMessage(chatId, `Started new session in ${rt.cwd}`, { replyToMessageId: messageId });
+			await sendFormattedHtml(chatId, `✅ <b>New session</b>\n📁 <code>${escapeTelegramHtml(rt.cwd)}</code>`, {
+				replyToMessageId: messageId || undefined,
+			});
 			return true;
 		}
 
@@ -441,25 +474,37 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 			const rt = await ensureRuntime();
 			await client.sendChatAction(chatId, "typing");
 			await rt.session.compact(arg || undefined);
-			await client.sendMessage(chatId, "Context compacted.", { replyToMessageId: messageId });
+			await sendFormattedHtml(chatId, "🗜 <b>Context compacted.</b>", { replyToMessageId: messageId || undefined });
 			return true;
 		}
 
 		if (cmd === "cd") {
 			if (!arg) {
-				await client.sendMessage(chatId, `Current cwd: ${currentCwd}\nUsage: /cd <path>`, {
-					replyToMessageId: messageId,
-				});
+				await sendFormattedHtml(
+					chatId,
+					`📁 <b>cwd</b> <code>${escapeTelegramHtml(currentCwd)}</code>\n\nSwitch with <code>/cd &lt;path&gt;</code>`,
+					{ replyToMessageId: messageId || undefined },
+				);
 				return true;
 			}
 			const expanded = arg.startsWith("~") ? expandTildePath(arg) : arg;
 			const target = resolve(currentCwd, expanded);
 			if (!existsSync(target) || !statSync(target).isDirectory()) {
-				await client.sendMessage(chatId, `Directory not found: ${target}`, { replyToMessageId: messageId });
+				await sendFormattedHtml(
+					chatId,
+					`❌ <b>Directory not found</b>\n<code>${escapeTelegramHtml(target)}</code>`,
+					{
+						replyToMessageId: messageId || undefined,
+					},
+				);
 				return true;
 			}
 			await ensureRuntime(target);
-			await client.sendMessage(chatId, `Switched cwd to ${target} (new session).`, { replyToMessageId: messageId });
+			await sendFormattedHtml(
+				chatId,
+				`✅ <b>cwd switched</b>\n📁 <code>${escapeTelegramHtml(target)}</code>\n<i>new session started</i>`,
+				{ replyToMessageId: messageId || undefined },
+			);
 			return true;
 		}
 
@@ -467,10 +512,10 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 			const rt = await ensureRuntime();
 			if (!arg) {
 				const m = rt.session.model;
-				await client.sendMessage(
+				await sendFormattedHtml(
 					chatId,
-					`Current model: ${m ? `${m.provider}/${m.id}` : "(none)"}\nUsage: /model <provider/model>`,
-					{ replyToMessageId: messageId },
+					`🧠 <b>Model</b> <code>${escapeTelegramHtml(m ? `${m.provider}/${m.id}` : "(none)")}</code>\n🎚 <b>thinking</b> ${escapeTelegramHtml(rt.session.thinkingLevel)}\n\nSwitch with <code>/model &lt;provider/model&gt;</code>`,
+					{ replyToMessageId: messageId || undefined },
 				);
 				return true;
 			}
@@ -479,19 +524,21 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 				modelRuntime: rt.session.modelRuntime,
 			});
 			if (resolved.error || !resolved.model) {
-				await client.sendMessage(chatId, resolved.error ?? `Model not found: ${arg}`, {
-					replyToMessageId: messageId,
-				});
+				await sendFormattedHtml(
+					chatId,
+					`❌ <b>Model not found</b>\n<code>${escapeTelegramHtml(resolved.error ?? arg)}</code>`,
+					{ replyToMessageId: messageId || undefined },
+				);
 				return true;
 			}
 			await rt.session.setModel(resolved.model);
 			if (resolved.thinkingLevel) {
 				rt.session.setThinkingLevel(resolved.thinkingLevel);
 			}
-			await client.sendMessage(
+			await sendFormattedHtml(
 				chatId,
-				`Model set to ${resolved.model.provider}/${resolved.model.id} (thinking: ${rt.session.thinkingLevel})`,
-				{ replyToMessageId: messageId },
+				`✅ <b>Model set</b>\n🧠 <code>${escapeTelegramHtml(`${resolved.model.provider}/${resolved.model.id}`)}</code>\n🎚 <b>thinking</b> ${escapeTelegramHtml(rt.session.thinkingLevel)}`,
+				{ replyToMessageId: messageId || undefined },
 			);
 			return true;
 		}
@@ -502,16 +549,25 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 				all.sort((a, b) => b.modified.getTime() - a.modified.getTime());
 				cachedSessions = all.slice(0, 10);
 				if (cachedSessions.length === 0) {
-					await client.sendMessage(chatId, "No saved sessions found.", { replyToMessageId: messageId });
+					await sendFormattedHtml(chatId, "📭 <b>No saved sessions found.</b>", {
+						replyToMessageId: messageId || undefined,
+					});
 					return true;
 				}
 				const lines = cachedSessions.map((s, idx) => {
 					const label = s.name || s.firstMessage?.slice(0, 48) || s.id.slice(0, 8);
 					const dir = s.cwd ? basename(s.cwd) : "?";
-					return `${idx + 1}. <b>${escapeTelegramHtml(dir)}</b> — ${escapeTelegramHtml(label)}`;
+					return `${idx + 1}. 📁 <b>${escapeTelegramHtml(dir)}</b> — ${escapeTelegramHtml(label)}`;
 				});
-				lines.push("", "Reply with <code>/resume 1</code> to continue a session.");
-				await client.sendMessage(chatId, lines.join("\n"), { parseMode: "HTML", replyToMessageId: messageId });
+				lines.unshift("📂 <b>Recent sessions</b>", "");
+				const rows = cachedSessions.map((s, idx) => {
+					const label = s.name || s.firstMessage?.slice(0, 24) || s.id.slice(0, 8);
+					return [{ text: `${idx + 1}. ${label}`.slice(0, 40), callback_data: `cmd:resume ${idx + 1}` }];
+				});
+				await sendFormattedHtml(chatId, lines.join("\n"), {
+					replyToMessageId: messageId || undefined,
+					replyMarkup: { inline_keyboard: rows },
+				});
 				return true;
 			}
 			if (cachedSessions.length === 0) {
@@ -533,16 +589,18 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 				);
 			}
 			if (!target) {
-				await client.sendMessage(chatId, `Session not found: ${arg}. Run /resume first.`, {
-					replyToMessageId: messageId,
+				await sendFormattedHtml(chatId, `❌ <b>Session not found</b>\n<code>${escapeTelegramHtml(arg)}</code>`, {
+					replyToMessageId: messageId || undefined,
 				});
 				return true;
 			}
 			const nextCwd = target.cwd && existsSync(target.cwd) ? target.cwd : currentCwd;
 			await ensureRuntime(nextCwd, target.path);
-			await client.sendMessage(chatId, `Resumed session ${target.name || target.id.slice(0, 8)} in ${nextCwd}`, {
-				replyToMessageId: messageId,
-			});
+			await sendFormattedHtml(
+				chatId,
+				`✅ <b>Resumed</b> ${escapeTelegramHtml(target.name || target.id.slice(0, 8))}\n📁 <code>${escapeTelegramHtml(nextCwd)}</code>`,
+				{ replyToMessageId: messageId || undefined },
+			);
 			return true;
 		}
 
@@ -747,30 +805,41 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 			if (!force && (!dirty || now - lastEditAt < STREAM_EDIT_INTERVAL_MS)) return;
 			const trimmedStream = streamedText.trimStart();
 			const looksLikeUiJson = trimmedStream.startsWith("{") || trimmedStream.startsWith("```json");
-			const header = activeTool ? `Working (${activeTool})...` : "Thinking...";
-			const body = looksLikeUiJson
-				? "Preparing interactive UI..."
+			const header = activeTool ? `⚙️ <b>Running ${escapeTelegramHtml(activeTool)}</b>` : "💭 <b>Thinking...</b>";
+			const html = looksLikeUiJson
+				? "🧩 <b>Preparing interactive UI...</b>"
 				: streamedText.trim()
-					? `${activeTool ? `[${activeTool}]\n\n` : ""}${truncatePreviewText(streamedText)}`
+					? `${header}\n\n${markdownToTelegramHtml(truncatePreviewText(streamedText))}`
 					: header;
 			editInFlight = true;
 			dirty = false;
 			lastEditAt = now;
 			try {
 				if (previewMsgId === undefined) {
-					const sent = await client.sendMessage(chatId, body, { replyToMessageId });
+					const sent = await client.sendMessage(chatId, html, { parseMode: "HTML", replyToMessageId });
 					previewMsgId = sent.message_id;
 				} else {
-					await client.editMessageText(chatId, previewMsgId, body);
+					await client.editMessageText(chatId, previewMsgId, html, { parseMode: "HTML" });
 				}
 			} catch {
-				// Preview edits are best-effort
+				try {
+					const plain = html.replace(/<\/?[a-z][^>]*>/gi, "");
+					if (previewMsgId === undefined) {
+						const sent = await client.sendMessage(chatId, plain, { replyToMessageId });
+						previewMsgId = sent.message_id;
+					} else {
+						await client.editMessageText(chatId, previewMsgId, plain);
+					}
+				} catch {
+					// Preview edits are best-effort
+				}
 			} finally {
 				editInFlight = false;
 			}
 		};
 
 		await client.sendChatAction(chatId, "typing");
+		if (replyToMessageId !== undefined) void client.setMessageReaction(chatId, replyToMessageId, "👀");
 		const typingTimer = setInterval(() => {
 			void client.sendChatAction(chatId, "typing");
 		}, TYPING_INTERVAL_MS);
@@ -799,14 +868,18 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 				lastAssistant && "errorMessage" in lastAssistant && typeof lastAssistant.errorMessage === "string"
 					? lastAssistant.errorMessage
 					: undefined;
-			const replyText = errorMessage && !finalText ? `Error: ${errorMessage}` : finalText || "(done)";
+			const replyText = errorMessage && !finalText ? `Error: ${errorMessage}` : finalText || "✅ **Done.**";
 			await deliverAssistantReply(chatId, replyText, {
 				editMessageId: previewMsgId,
 				replyToMessageId,
 			});
+			if (replyToMessageId !== undefined) {
+				void client.setMessageReaction(chatId, replyToMessageId, errorMessage ? "❌" : "✅");
+			}
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			log("ERROR", `Turn failed: ${message}`);
+			if (replyToMessageId !== undefined) void client.setMessageReaction(chatId, replyToMessageId, "❌");
 			await sendChunkedMarkdown(chatId, `Error: ${message}`, {
 				editMessageId: previewMsgId,
 				replyToMessageId,
@@ -880,8 +953,34 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 		}
 		const chatId = query.message?.chat.id;
 		const data = query.data ?? "";
-		void client.answerCallbackQuery(query.id, data ? `Selected: ${data}` : undefined);
+		const isCommand = data.startsWith("cmd:");
+		void client.answerCallbackQuery(
+			query.id,
+			isCommand ? `Running /${data.slice(4)}` : data ? `Selected: ${data}` : undefined,
+		);
 		if (!chatId || !data) return;
+
+		// `cmd:` buttons run the bridge command directly instead of billing a model turn.
+		if (isCommand) {
+			const [verb, ...rest] = data.slice(4).trim().split(/\s+/);
+			const commandText = `/${verb}${rest.length > 0 ? ` ${rest.join(" ")}` : ""}`;
+			queue = queue
+				.then(async () => {
+					const handled = await handleCommand(chatId, query.message?.message_id ?? 0, commandText);
+					if (!handled) {
+						await runPromptTurn(
+							chatId,
+							`[Telegram button clicked: ${commandText}]`,
+							[],
+							query.message?.message_id,
+						);
+					}
+				})
+				.catch((error) => {
+					log("ERROR", `Callback handler failed: ${error instanceof Error ? error.message : String(error)}`);
+				});
+			return;
+		}
 
 		queue = queue
 			.then(async () => {
@@ -967,6 +1066,19 @@ export async function runTelegramBridge(options: RunTelegramBridgeOptions): Prom
 		await client.setMyCommands(TELEGRAM_COMMANDS).catch((err) => {
 			log("WARN", `setMyCommands failed: ${err instanceof Error ? err.message : String(err)}`);
 		});
+
+		// Announce the quick-action grid once at startup so the chat has buttons to tap.
+		for (const chatId of allowedSet) {
+			await client
+				.sendMessage(chatId, "🤖 <b>pi bridge online.</b>\nTap a button or just type.", {
+					parseMode: "HTML",
+					replyMarkup: MAIN_MENU_KEYBOARD,
+					disableNotification: true,
+				})
+				.catch(() => {
+					// The bot may not have been messaged yet; ignore.
+				});
+		}
 
 		// Pre-warm runtime at startup so first message is fast.
 		await ensureRuntime();

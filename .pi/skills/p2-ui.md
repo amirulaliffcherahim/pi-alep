@@ -1,6 +1,6 @@
 ---
 name: p2-ui
-description: How to build UI in p2 (apps/p2): its own building blocks, design tokens and look rules, back navigation, phone input rules, tools' UI in their plugins, reloads and browser tests. Use when building or changing p2's web UI.
+description: "Build or change p2 web UI (apps/p2): building blocks, design tokens, navigation, phone inputs, reloads, tests."
 ---
 
 # Building p2's web UI

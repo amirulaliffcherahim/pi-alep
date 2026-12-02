@@ -1,6 +1,6 @@
 ---
 name: add-llm-provider
-description: Checklist for adding a new LLM provider to packages/ai. Covers core types, provider implementation, lazy registration, model generation, the full test matrix, coding-agent wiring, and docs.
+description: Checklist for adding a new LLM provider to packages/ai (types, provider, catalog, tests, coding-agent wiring).
 ---
 
 # Adding a New LLM Provider (packages/ai)

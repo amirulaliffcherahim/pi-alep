@@ -58,13 +58,8 @@ const TodoParamsSchema = Type.Object({
 });
 
 const PROMPT_GUIDELINES = [
-	"Use `todo` for complex work with 3+ steps, when the user gives you a list of tasks, or immediately after receiving new instructions to capture requirements. Skip it for single trivial tasks and purely conversational requests.",
-	"When starting a task from the todo list, mark it in_progress BEFORE beginning work. Mark it completed IMMEDIATELY when done — never batch completions. Exactly one task in_progress at a time.",
-	"Never mark a task completed if tests are failing, the implementation is partial, or you hit unresolved errors — keep it in_progress and create a new task for the blocker instead.",
-	"Task status is a 4-state machine: pending → in_progress → completed, plus deleted as a tombstone. Pass activeForm (present-continuous label, e.g. 'researching existing tool') when marking in_progress.",
-	'To change a task\'s status, call update with id and status, e.g. {"action":"update","id":3,"status":"completed"}.',
-	"Use blockedBy on create and addBlockedBy / removeBlockedBy on update. Cycles are rejected.",
-	"To create several independent tasks at once, pass create with tasks: [{subject}, ...].",
+	"Use `todo` for work with 3+ steps, a user-supplied task list, or immediately after new instructions. Skip single trivial tasks and conversation.",
+	"Mark a task in_progress before starting it and completed immediately when done: one in_progress at a time, never batch completions. A task with failing tests or unresolved errors stays in_progress; add a blocker task instead.",
 ];
 
 function sessionKey(ctx: ExtensionContext): string {

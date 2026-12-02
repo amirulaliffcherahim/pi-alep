@@ -609,7 +609,7 @@ export default function (pi: ExtensionAPI) {
 			promptSnippet:
 				"advise: independent second-opinion review of the current session (another model, critical, not a yes-man)",
 			promptGuidelines: [
-				"Call advise before a risky or irreversible step, after two failed attempts at the same thing, and before claiming a non-trivial task is finished. Pass your intended plan in `plan` if you have not acted on it yet.",
+				"Call advise for high-stakes work, after two failed attempts at the same thing, or when the user asks. Do not call it for routine fixes or completion sign-off. Pass your intended plan in `plan` if you have not acted on it yet.",
 				"Treat advise output as input to weigh, not an order: verify its claims, fix what is right, and tell the user if you disagree.",
 			],
 			parameters: Type.Object({
@@ -671,6 +671,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool(
 		defineTool({
 			name: "discuss",
+			exposure: "deferred",
 			label: "Discuss",
 			description:
 				"Run a group discussion between role-played perspectives (Contrarian, Confidant, Analyst, Visionary, Pragmatist, Explorer) on a topic, each possibly on a different model, then get a wrap-up. Use for open-ended decisions where several viewpoints help. It costs several model calls.",

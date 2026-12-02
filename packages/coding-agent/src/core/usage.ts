@@ -7,6 +7,7 @@ import {
 } from "@earendil-works/pi-ai/providers/agy";
 import { VIBE_BASE_URL, VIBE_USER_AGENT } from "@earendil-works/pi-ai/providers/vibe";
 import { type Component, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { KeybindingsManager } from "./keybindings.ts";
 import type { ModelRuntime } from "./model-runtime.ts";
 import {
 	collectUsageHistory,
@@ -674,6 +675,167 @@ export function createUnifiedUsageComponent(data: UnifiedUsageReportData): Compo
 		invalidate(): void {
 			cachedWidth = -1;
 			cachedLines = [];
+		},
+	};
+}
+
+const USAGE_TABS = ["Overview", "Providers", "Models"] as const;
+const USAGE_FILTERS = ["", "today", "7d", "30d"] as const;
+
+export interface UsageOverlayActions {
+	/** Re-fetch the report for a new `/usage` argument string. */
+	refetch(args: string): Promise<UnifiedUsageReportData>;
+	close(): void;
+	requestRender(): void;
+	keybindings: KeybindingsManager;
+}
+
+function activeFilterFor(args: string): (typeof USAGE_FILTERS)[number] {
+	const window = parseUsageHistoryWindow(args);
+	return window === "all" ? "" : window;
+}
+
+function renderUsageTabBar(activeTab: number, args: string, busy: boolean, note?: string): string {
+	const tabs = USAGE_TABS.map((label, index) => {
+		const tag = ` ${index + 1} ${label} `;
+		return index === activeTab ? `\x1b[1;4;38;2;131;165;152m${tag}\x1b[0m` : rgb(USAGE_PALETTE.muted, tag);
+	}).join(rgb(USAGE_PALETTE.border, "│"));
+	const filterText = args ? args : "all";
+	const state = busy
+		? rgb(USAGE_PALETTE.warn, "updating...")
+		: note
+			? rgb(USAGE_PALETTE.crit, note)
+			: rgb(USAGE_PALETTE.muted, "live");
+	return `${tabs}   ${rgb(USAGE_PALETTE.muted, `filter: ${filterText}`)}   ${state}`;
+}
+
+function renderUsageHints(position: string): string {
+	const hints = "↑/↓ scroll · PgUp/PgDn page · ←/→ tab · f filter · r refresh · q close";
+	return `${rgb(USAGE_PALETTE.muted, hints)}${position ? `  ${rgb(USAGE_PALETTE.border, position)}` : ""}`;
+}
+
+/**
+ * Interactive `/usage` panel: tab switching, scrolling, live filter cycling and
+ * refresh. Rendered as a focused overlay so keys actually reach it.
+ */
+export function createInteractiveUsageComponent(
+	data: UnifiedUsageReportData,
+	args: string,
+	actions: UsageOverlayActions,
+): Component {
+	let current = data;
+	let currentArgs = args;
+	let tab = 0;
+	let scroll = 0;
+	let busy = false;
+	let note: string | undefined;
+	let version = 0;
+	let cacheKey = "";
+	let cacheLines: string[] = [];
+
+	// The overlay clips to maxHeight; stdout rows is the only height signal a
+	// component gets, so reserve rows for the tab bar, hints and overlay margin.
+	const viewportRows = (): number => Math.max(8, (process.stdout.rows ?? 40) - 8);
+
+	const refresh = (nextArgs: string): void => {
+		if (busy) return;
+		busy = true;
+		note = undefined;
+		actions.requestRender();
+		void actions
+			.refetch(nextArgs)
+			.then((next) => {
+				current = next;
+				currentArgs = nextArgs;
+				scroll = 0;
+				version += 1;
+			})
+			.catch((error: unknown) => {
+				note = error instanceof Error ? error.message : String(error);
+			})
+			.finally(() => {
+				busy = false;
+				actions.requestRender();
+			});
+	};
+
+	const bodyFor = (width: number): string[] => {
+		if (tab === 1) return renderQuotaCardLines(current.vibe, current.deepseek, current.agy, width);
+		if (tab === 2) return renderUsageHistoryCardLines(current.history, width);
+		return renderUnifiedUsageLines(current, width);
+	};
+
+	const setTab = (next: number): void => {
+		tab = next;
+		scroll = 0;
+		actions.requestRender();
+	};
+
+	return {
+		invalidate(): void {
+			cacheKey = "";
+			cacheLines = [];
+		},
+		render(width: number): string[] {
+			const key = `${width}|${tab}|${scroll}|${currentArgs}|${version}|${busy}|${note ?? ""}`;
+			if (key === cacheKey) return cacheLines;
+
+			const rows = viewportRows();
+			const body = bodyFor(Math.max(48, width));
+			const maxScroll = Math.max(0, body.length - rows);
+			scroll = Math.max(0, Math.min(scroll, maxScroll));
+			const visible = body.slice(scroll, scroll + rows);
+			const position =
+				body.length > rows ? `${scroll + 1}-${Math.min(body.length, scroll + rows)}/${body.length}` : "";
+			cacheLines = [renderUsageTabBar(tab, currentArgs, busy, note), ...visible, renderUsageHints(position)];
+			cacheKey = key;
+			return cacheLines;
+		},
+		handleInput(input: string): void {
+			const kb = actions.keybindings;
+			if (kb.matches(input, "app.usage.close") || kb.matches(input, "app.interrupt")) {
+				actions.close();
+				return;
+			}
+			if (kb.matches(input, "app.usage.nextTab")) {
+				setTab((tab + 1) % USAGE_TABS.length);
+				return;
+			}
+			if (kb.matches(input, "app.usage.prevTab")) {
+				setTab((tab + USAGE_TABS.length - 1) % USAGE_TABS.length);
+				return;
+			}
+			if (kb.matches(input, "app.usage.tabOverview")) {
+				setTab(0);
+				return;
+			}
+			if (kb.matches(input, "app.usage.tabProviders")) {
+				setTab(1);
+				return;
+			}
+			if (kb.matches(input, "app.usage.tabModels")) {
+				setTab(2);
+				return;
+			}
+			if (kb.matches(input, "app.usage.filter")) {
+				const index = USAGE_FILTERS.indexOf(activeFilterFor(currentArgs));
+				refresh(USAGE_FILTERS[(index + 1) % USAGE_FILTERS.length]);
+				return;
+			}
+			if (kb.matches(input, "app.usage.refresh")) {
+				refresh(currentArgs);
+				return;
+			}
+
+			const page = Math.max(4, viewportRows() - 2);
+			if (kb.matches(input, "app.usage.up")) scroll -= 1;
+			else if (kb.matches(input, "app.usage.down")) scroll += 1;
+			else if (kb.matches(input, "app.usage.pageUp")) scroll -= page;
+			else if (kb.matches(input, "app.usage.pageDown")) scroll += page;
+			else if (kb.matches(input, "app.usage.top")) scroll = 0;
+			else if (kb.matches(input, "app.usage.bottom")) scroll = Number.MAX_SAFE_INTEGER;
+			else return;
+			actions.requestRender();
 		},
 	};
 }

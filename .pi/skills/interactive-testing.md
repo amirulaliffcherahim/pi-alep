@@ -1,6 +1,6 @@
 ---
 name: interactive-testing
-description: Test and debug pi's interactive mode in a controlled tmux terminal. Use for TUI behavior checks and interactive release smoke tests.
+description: Test and debug pi interactive TUI in a controlled tmux terminal for behavior checks and release smoke tests.
 ---
 
 # Testing pi Interactive Mode with tmux

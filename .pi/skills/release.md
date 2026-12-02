@@ -1,6 +1,6 @@
 ---
 name: release
-description: Prepare, publish, verify, and recover pi releases. Use for release preparation, local release smoke tests, publishing, and failed release CI or announcements.
+description: Prepare, publish, verify, and recover pi releases (changelogs, local smoke tests, publishing, CI recovery).
 ---
 
 # Releasing pi

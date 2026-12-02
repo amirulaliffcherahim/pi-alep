@@ -27,7 +27,7 @@ export async function generateAntigravityImages(
 	try {
 		if (options?.signal?.aborted) throw new Error("Request was aborted");
 		if (!options?.apiKey) throw new Error("No Antigravity credentials. Run /login antigravity first.");
-		const ratio = options.metadata?.aspectRatio;
+		const ratio = options.aspectRatio ?? options.metadata?.aspectRatio;
 		if (ratio !== undefined && typeof ratio !== "string") throw new Error("aspectRatio must be a string.");
 		const result = await generateAntigravityImageContent({
 			apiKey: options.apiKey,
