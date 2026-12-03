@@ -77,8 +77,9 @@ function agyArch(): string {
 	return process.arch || "amd64";
 }
 
-// Aligned with lazybug's agy-cli 1.5.18 wire fingerprint.
-const DEFAULT_USER_AGENT = `antigravity/cli/1.5.18 (aidev_client; os_type=${agyOsType()}; arch=${agyArch()}; cl=1030252320; auth_method=consumer)`;
+// Aligned with installed agy-cli 1.5.22 wire fingerprint.
+const DEFAULT_USER_AGENT = `antigravity/cli/1.5.22 (aidev_client; os_type=${agyOsType()}; arch=${agyArch()}; cl=1030252320; auth_method=consumer)`;
+const DEFAULT_GOOG_API_CLIENT = "gl-go/1.24.0 grpc-go/1.71.0";
 
 /** Default User-Agent matching pure Antigravity CLI wire fingerprint. */
 export function defaultUserAgent(): string {
@@ -86,12 +87,18 @@ export function defaultUserAgent(): string {
 }
 
 /** HTTP headers for Antigravity API requests matching CLI wire traffic. */
-export function antigravityHeaders(token: string): Record<string, string> {
-	return {
+export function antigravityHeaders(token: string, _projectId?: string, trajectoryId?: string): Record<string, string> {
+	const headers: Record<string, string> = {
 		Authorization: `Bearer ${token}`,
 		"Content-Type": "application/json",
 		"User-Agent": antigravityEnv("USER_AGENT") || defaultUserAgent(),
+		"x-goog-api-client": antigravityEnv("GOOG_API_CLIENT") || DEFAULT_GOOG_API_CLIENT,
 	};
+	const trimmedTrajectory = trajectoryId?.trim();
+	if (trimmedTrajectory) {
+		headers["X-Aicode-Trajectory-Id"] = trimmedTrajectory;
+	}
+	return headers;
 }
 
 export function jsonOrTextError(text: string): string {
@@ -479,7 +486,7 @@ async function fetchAvailableModelsFromEndpoint(
 	try {
 		const res = await antigravityFetch(`${endpoint}/v1internal:fetchAvailableModels`, {
 			method: "POST",
-			headers: antigravityHeaders(token),
+			headers: antigravityHeaders(token, projectId),
 			body: JSON.stringify({ project: projectId }),
 			signal: catalogSignal(signal),
 		});

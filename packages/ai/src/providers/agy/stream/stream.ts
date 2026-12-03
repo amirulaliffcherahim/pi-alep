@@ -1474,7 +1474,8 @@ export function streamAntigravity(
 				runtimeCandidates.push(fallback);
 			}
 
-			let requestHeaders = antigravityHeaders(creds.token);
+			const trajectoryId = opts.sessionId || globalThis.crypto?.randomUUID?.();
+			let requestHeaders = antigravityHeaders(creds.token, projectId, trajectoryId);
 			const accountCount = creds.accounts?.length ?? 1;
 			let currentAccountIndex = creds.activeIndex ?? 0;
 
@@ -1557,7 +1558,7 @@ export function streamAntigravity(
 							creds.token = nextAccount.access;
 							projectId = nextAccount.projectId || projectId;
 							setLastProjectId(projectId);
-							requestHeaders = antigravityHeaders(creds.token);
+							requestHeaders = antigravityHeaders(creds.token, projectId, trajectoryId);
 							setRotatedAgyActiveIndex(nextIndex);
 							rotatedOnQuota = true;
 							break;

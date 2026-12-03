@@ -1,7 +1,8 @@
 import type { Model, ProviderHeaders, ThinkingLevelMap } from "../types.ts";
 
 export const VIBE_BASE_URL = "https://api.mistral.ai";
-export const VIBE_USER_AGENT = "mistral-client-python/Mistral-Vibe/3.1.2";
+export const VIBE_VERSION = "3.2.0";
+export const VIBE_USER_AGENT = `mistral-client-python/Mistral-Vibe/${VIBE_VERSION}`;
 
 export type VibeChatModel = Model<"mistral-conversations">;
 
@@ -114,6 +115,7 @@ export function parseVibeCatalog(
 			provider: providerId,
 			api: "mistral-conversations",
 			baseUrl,
+			headers: { "User-Agent": VIBE_USER_AGENT },
 			reasoning: levels.length > 0,
 			...(thinkingLevelMap ? { thinkingLevelMap } : {}),
 			input: vision ? ["text", "image"] : ["text"],

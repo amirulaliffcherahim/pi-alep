@@ -240,7 +240,7 @@ export async function generateAntigravityImageContent(
 	const preferred = assertSafeImageModel(options.model || DEFAULT_IMAGE_MODEL);
 	const models = [preferred, ...IMAGE_MODEL_FALLBACKS.filter((id) => id !== preferred)];
 	const creds = parseApiKey(options.apiKey);
-	const headers = antigravityHeaders(creds.token);
+	const headers = antigravityHeaders(creds.token, creds.projectId);
 
 	let lastError = "no endpoint available";
 	for (const model of models) {

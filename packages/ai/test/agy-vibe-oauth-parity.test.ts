@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { streamSimple as mistralStreamSimple } from "../src/api/mistral-conversations.ts";
 import {
 	AGY_ERR,
 	buildAuthorizeUrl,
@@ -59,6 +60,9 @@ import {
 	whoamiPathFor,
 	whoamiUrlFor,
 } from "../src/auth/oauth/vibe.ts";
+import { antigravityHeaders } from "../src/providers/agy/client/client.ts";
+import { VIBE_USER_AGENT, VIBE_VERSION } from "../src/providers/vibe-catalog.ts";
+import { normalizeContext } from "../src/utils/transcript.ts";
 
 function jsonResponse(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -364,5 +368,59 @@ describe("Mistral Vibe Mechanism B parity (CLI OIDC)", () => {
 				{ issuer: "i", clientId: "c", audience: "a", subject: "s2" },
 			),
 		).toBe(false);
+	});
+});
+
+describe("Vibe 3.2.0 & Agy 1.5.22 wire parity", () => {
+	it("emits agy 1.5.22 User-Agent, x-goog-api-client, and X-Aicode-Trajectory-Id without consumer X-Goog-User-Project", () => {
+		const h = antigravityHeaders("tok", "aicode-consumers", "traj-456");
+		expect(h["User-Agent"]).toContain("antigravity/cli/1.5.22");
+		expect(h["x-goog-api-client"]).toContain("gl-go/");
+		expect(h["X-Goog-User-Project"]).toBeUndefined();
+		expect(h["X-Aicode-Trajectory-Id"]).toBe("traj-456");
+	});
+
+	it("emits Vibe 3.2.0 metadata, stream_options, x-affinity, and UA on chat completions", async () => {
+		let capturedHeaders: Record<string, string> = {};
+		let capturedBody: Record<string, unknown> = {};
+		const mockFetch: typeof fetch = async (_input, init) => {
+			capturedHeaders = init?.headers instanceof Headers ? Object.fromEntries(init.headers.entries()) : {};
+			capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+			return new Response("data: [DONE]\n\n", { status: 200, headers: { "Content-Type": "text/event-stream" } });
+		};
+		const s = mistralStreamSimple(
+			{
+				type: "chat",
+				id: "deepseek-v4-1-flash-1017",
+				name: "DeepSeek V4.1 Flash",
+				provider: "vibe",
+				api: "mistral-conversations",
+				baseUrl: "https://api.mistral.ai",
+				reasoning: true,
+				input: ["text"],
+				cost: { input: 0.4, output: 2.0, cacheRead: 0.04, cacheWrite: 0 },
+				contextWindow: 256_000,
+				maxTokens: 64_000,
+			},
+			normalizeContext({
+				systemPrompt: "hi",
+				messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
+			}),
+			{ apiKey: "vibe-test-key", fetch: mockFetch, sessionId: "sess-test-1" },
+		);
+		for await (const _ of s) {
+			// drain
+		}
+		expect(capturedHeaders["user-agent"]).toBe(VIBE_USER_AGENT);
+		expect(capturedHeaders["x-affinity"]).toBe("sess-test-1");
+		expect(capturedBody.prompt_cache_key).toBeUndefined();
+		expect(capturedBody.stream_options).toEqual({ include_usage: true, stream_tool_calls: true });
+		const meta = capturedBody.metadata as Record<string, unknown> | undefined;
+		expect(meta?.call_source).toBe("vibe_code");
+		expect(meta?.host_kind).toBe("local");
+		expect(meta?.client_name).toBe("vibe-cli");
+		expect(meta?.version).toBe(VIBE_VERSION);
+		expect(meta?.agent_entrypoint).toBe("cli");
+		expect(meta?.session_id).toBe("sess-test-1");
 	});
 });

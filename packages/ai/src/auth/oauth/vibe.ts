@@ -1,6 +1,7 @@
 import { createHash, createPublicKey, createVerify, type JsonWebKey, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
+import { VIBE_USER_AGENT } from "../../providers/vibe-catalog.ts";
 import type { ModelAuth, OAuthAuth, OAuthCredential, ProviderAuthInteraction } from "../types.ts";
 
 /**
@@ -1189,12 +1190,13 @@ export async function refreshVibeAccount(credential: OAuthCredential, signal: Ab
 }
 
 export function vibeOAuthToAuth(credential: OAuthCredential): ModelAuth {
+	const headers = { "User-Agent": VIBE_USER_AGENT };
 	if (credential.oidc === true && typeof credential.idToken === "string" && credential.idToken) {
-		return { apiKey: credential.idToken };
+		return { apiKey: credential.idToken, headers };
 	}
 	const apiKey = asString(credential.apiKey) ?? asString(credential.access);
 	if (!apiKey) throw new Error("Mistral Vibe credential has no API key; run /login vibe again");
-	return { apiKey };
+	return { apiKey, headers };
 }
 
 export const vibeOAuth: OAuthAuth = {

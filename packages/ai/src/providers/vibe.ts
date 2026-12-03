@@ -20,6 +20,7 @@ export function vibeProvider(): Provider<"mistral-conversations"> {
 		id: PROVIDER_ID,
 		name: PROVIDER_NAME,
 		baseUrl: VIBE_BASE_URL,
+		headers: { "User-Agent": VIBE_USER_AGENT },
 		auth: {
 			oauth: lazyOAuth({
 				name: "Mistral Vibe (account)",

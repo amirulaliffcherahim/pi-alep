@@ -532,7 +532,7 @@ async function fetchPageTitle(url: string, signal?: AbortSignal): Promise<string
 			response = await antigravityFetch(current, {
 				redirect: "manual",
 				signal: deadline,
-				headers: { "User-Agent": "Mozilla/5.0 (compatible; pi-antigravity/1.0)" },
+				headers: { "User-Agent": "Mozilla/5.0" },
 			});
 		} catch {
 			return "";
@@ -867,7 +867,7 @@ export async function executeAntigravitySearch(options: ExecuteSearchOptions): P
 	if (!query) throw new Error("Search query is required.");
 
 	const creds = parseApiKey(options.apiKey);
-	const headers = antigravityHeaders(creds.token);
+	const headers = antigravityHeaders(creds.token, creds.projectId);
 
 	let lastError = "no endpoint available";
 

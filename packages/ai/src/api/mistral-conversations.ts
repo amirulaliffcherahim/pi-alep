@@ -1,4 +1,5 @@
 import { calculateCost, clampThinkingLevel } from "../models.ts";
+import { VIBE_USER_AGENT, VIBE_VERSION } from "../providers/vibe-catalog.ts";
 import type {
 	AssistantMessage,
 	Message,
@@ -85,6 +86,9 @@ type MistralChatPayload = {
 	promptMode?: "reasoning";
 	reasoningEffort?: MistralReasoningEffort;
 	promptCacheKey?: string;
+	parallelToolCalls?: boolean;
+	streamOptions?: { include_usage: boolean; stream_tool_calls: boolean };
+	metadata?: Record<string, string>;
 };
 
 type MistralStreamContentChunk = {
@@ -359,6 +363,12 @@ function buildMistralHeaders(model: Model<"mistral-conversations">, apiKey: stri
 		hasMistralHeaderOverride(model.headers, "x-affinity") || hasMistralHeaderOverride(options?.headers, "x-affinity");
 	if (shouldUsePromptCaching(options) && !hasExplicitAffinity) {
 		headers.set("x-affinity", options.sessionId);
+	} else if (model.provider === "vibe" && !hasExplicitAffinity) {
+		headers.set("x-affinity", options?.sessionId || generateVibeUuid());
+	}
+
+	if (model.provider === "vibe" && !headers.get("user-agent")?.includes("Mistral-Vibe/")) {
+		headers.set("user-agent", VIBE_USER_AGENT);
 	}
 
 	return headers;
@@ -391,6 +401,7 @@ function toMistralWirePayload(payload: MistralChatPayload): Record<string, unkno
 		["promptMode", "prompt_mode"],
 		["promptCacheKey", "prompt_cache_key"],
 		["safePrompt", "safe_prompt"],
+		["streamOptions", "stream_options"],
 	] as const) {
 		remapMistralProperty(wirePayload, source, target);
 	}
@@ -518,9 +529,60 @@ function buildChatPayload(
 	if (options?.toolChoice) payload.toolChoice = mapToolChoice(options.toolChoice);
 	if (options?.promptMode) payload.promptMode = options.promptMode;
 	if (options?.reasoningEffort) payload.reasoningEffort = options.reasoningEffort;
-	if (shouldUsePromptCaching(options)) payload.promptCacheKey = options.sessionId;
+	if (shouldUsePromptCaching(options) && model.provider !== "vibe") payload.promptCacheKey = options.sessionId;
+
+	if (model.provider === "vibe") {
+		payload.streamOptions = { include_usage: true, stream_tool_calls: true };
+		if (currentTools.length > 0) payload.parallelToolCalls = true;
+		payload.metadata = buildVibeRequestMetadata(messages, options?.sessionId);
+	}
 
 	return payload;
+}
+
+function generateVibeUuid(): string {
+	if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
+	return `vibe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function vibePlatformOs(): string {
+	if (typeof process === "undefined") return "linux";
+	if (process.platform === "win32") return "windows";
+	if (process.platform === "darwin") return "darwin";
+	return process.platform || "linux";
+}
+
+function vibePlatformArch(): string {
+	if (typeof process === "undefined") return "amd64";
+	if (process.arch === "x64") return "amd64";
+	if (process.arch === "arm64") return "arm64";
+	return process.arch || "amd64";
+}
+
+function vibeOsVersion(): string | undefined {
+	if (typeof process === "undefined") return undefined;
+	const proc = process as NodeJS.Process & { getSystemVersion?: () => string };
+	return typeof proc.getSystemVersion === "function" ? proc.getSystemVersion() : undefined;
+}
+
+function buildVibeRequestMetadata(messages: Message[], sessionId?: string): Record<string, string> {
+	const hasAssistant = messages.some((m) => m.role === "assistant");
+	const osVersion = vibeOsVersion();
+	return {
+		call_source: "vibe_code",
+		host_kind: "local",
+		call_type: hasAssistant ? "secondary_call" : "main_call",
+		agent_entrypoint: "cli",
+		agent_version: VIBE_VERSION,
+		client_name: "vibe-cli",
+		client_version: VIBE_VERSION,
+		version: VIBE_VERSION,
+		os: vibePlatformOs(),
+		arch: vibePlatformArch(),
+		...(osVersion ? { os_version: osVersion } : {}),
+		session_id: sessionId || generateVibeUuid(),
+		message_id: generateVibeUuid(),
+	};
 }
 
 function shouldUsePromptCaching(options?: MistralOptions): options is MistralOptions & { sessionId: string } {
