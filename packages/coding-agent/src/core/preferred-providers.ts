@@ -3,7 +3,7 @@
  */
 
 /** Ids of the preferred partner providers, most preferred first. */
-export const PREFERRED_PROVIDER_IDS: readonly string[] = ["vibe", "agy", "deepseek", "9router"];
+export const PREFERRED_PROVIDER_IDS: readonly string[] = ["vibe", "agy", "deepseek", "9router", "venice"];
 
 /** Whether the provider is a preferred partner. */
 export function isPreferredProvider(providerId: string): boolean {

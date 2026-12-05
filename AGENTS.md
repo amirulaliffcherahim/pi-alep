@@ -67,6 +67,7 @@ Concurrent pi sessions may edit this cwd at the same time. Git operations that t
 - p2 plugin code: `apps/p2/docs/plugin-practices.md`; p2 web UI: `.pi/skills/p2-ui.md`
 - p3 (Pi Roam): `apps/p3/docs/README.md`, then the guides it lists, in order
 - Interactive-mode testing: `.pi/skills/interactive-testing.md`
+- Sync with a new upstream pi release: `.pi/skills/upstream-sync.md` (`node scripts/check-upstream-sync.mjs`)
 
 ## Changelog
 

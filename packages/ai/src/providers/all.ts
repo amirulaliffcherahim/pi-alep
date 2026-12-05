@@ -5,6 +5,7 @@ import { agyProvider } from "./agy.ts";
 import modelDataManifest from "./data/.manifest.json" with { type: "json" };
 import { deepseekProvider } from "./deepseek.ts";
 import { nineRouterProvider } from "./nine-router.ts";
+import { veniceProvider } from "./venice.ts";
 import { vibeProvider } from "./vibe.ts";
 
 /** Providers present in the generated catalog. */
@@ -92,7 +93,7 @@ export function getAllBuiltinModels<TProvider extends BuiltinProvider>(provider:
 
 /** All built-in providers, freshly constructed. */
 export function builtinProviders(): Provider[] {
-	return [agyProvider(), vibeProvider(), deepseekProvider(), nineRouterProvider()];
+	return [agyProvider(), vibeProvider(), deepseekProvider(), nineRouterProvider(), veniceProvider()];
 }
 
 /** A `Models` collection with every built-in provider registered. */

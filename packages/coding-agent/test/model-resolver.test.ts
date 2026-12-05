@@ -679,11 +679,12 @@ describe("resolveCliModel", () => {
 });
 
 describe("default model selection", () => {
-	test("provider defaults track agy, vibe, deepseek, and 9router", () => {
+	test("provider defaults track agy, vibe, deepseek, 9router, and venice", () => {
 		expect(defaultModelPerProvider.vibe).toBe("deepseek-v4-1-flash-1017");
 		expect(defaultModelPerProvider.agy).toBe("claude-sonnet-5-5");
 		expect(defaultModelPerProvider.deepseek).toBe("deepseek-v4-pro");
 		expect(defaultModelPerProvider["9router"]).toBe("free-fast");
+		expect(defaultModelPerProvider.venice).toBe("venice-uncensored-1-2");
 	});
 
 	test("built-in static chat providers have defaults in their generated catalogs", () => {

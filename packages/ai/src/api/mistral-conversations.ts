@@ -822,8 +822,42 @@ function stripSymbolKeys(value: unknown): unknown {
 	return value;
 }
 
+/**
+ * Mistral rejects a request carrying more than 20 images in total, so a long session that
+ * collected screenshots or pasted images fails every turn once it passes that. The newest
+ * images are the ones the current turn is about, so the older ones are dropped.
+ */
+const MAX_REQUEST_IMAGES = 20;
+const DROPPED_IMAGE_TEXT = `(image omitted: only the newest ${MAX_REQUEST_IMAGES} images are sent)`;
+
+/**
+ * Content indexes of the images that survive the request cap, per message index. Walks the
+ * transcript backwards so the newest `MAX_REQUEST_IMAGES` images win.
+ */
+function keptImageIndexes(messages: Message[]): Map<number, Set<number>> {
+	const kept = new Map<number, Set<number>>();
+	let remaining = MAX_REQUEST_IMAGES;
+	for (let messageIndex = messages.length - 1; messageIndex >= 0 && remaining > 0; messageIndex -= 1) {
+		const content = messages[messageIndex]?.content;
+		if (!content || typeof content === "string") continue;
+		const indexes = new Set<number>();
+		for (let index = content.length - 1; index >= 0 && remaining > 0; index -= 1) {
+			if (content[index]?.type !== "image") continue;
+			indexes.add(index);
+			remaining -= 1;
+		}
+		if (indexes.size > 0) kept.set(messageIndex, indexes);
+	}
+	return kept;
+}
+
+function keepsImage(kept: Map<number, Set<number>>, messageIndex: number, contentIndex: number): boolean {
+	return kept.get(messageIndex)?.has(contentIndex) ?? false;
+}
+
 function toChatMessages(messages: Message[], supportsImages: boolean): MistralChatMessage[] {
 	const result: MistralChatMessage[] = [];
+	const kept = supportsImages ? keptImageIndexes(messages) : new Map<number, Set<number>>();
 
 	for (const [index, msg] of messages.entries()) {
 		if (msg.role === "system") {
@@ -838,15 +872,27 @@ function toChatMessages(messages: Message[], supportsImages: boolean): MistralCh
 				continue;
 			}
 			const hadImages = msg.content.some((item) => item.type === "image");
-			const content: MistralContentChunk[] = msg.content
-				.filter((item) => item.type === "text" || supportsImages)
-				.map((item) => {
-					if (item.type === "text") return { type: "text", text: sanitizeSurrogates(item.text) };
-					return { type: "image_url", imageUrl: `data:${item.mimeType};base64,${item.data}` };
-				});
+			const content: MistralContentChunk[] = [];
+			let droppedImages = 0;
+			for (const [contentIndex, item] of msg.content.entries()) {
+				if (item.type === "text") {
+					content.push({ type: "text", text: sanitizeSurrogates(item.text) });
+					continue;
+				}
+				if (item.type !== "image" || !supportsImages) continue;
+				if (!keepsImage(kept, index, contentIndex)) {
+					droppedImages += 1;
+					continue;
+				}
+				content.push({ type: "image_url", imageUrl: `data:${item.mimeType};base64,${item.data}` });
+			}
+			if (droppedImages > 0) content.push({ type: "text", text: DROPPED_IMAGE_TEXT });
 			if (content.length > 0) {
 				result.push({ role: "user", content });
 				continue;
+			}
+			if (hadImages) {
+				result.push({ role: "user", content: DROPPED_IMAGE_TEXT });
 			}
 			if (hadImages && !supportsImages) {
 				result.push({ role: "user", content: "(image omitted: model does not support images)" });
@@ -897,9 +943,10 @@ function toChatMessages(messages: Message[], supportsImages: boolean): MistralCh
 		const hasImages = msg.content.some((part) => part.type === "image");
 		const toolText = buildToolResultText(textResult, hasImages, supportsImages, msg.isError);
 		toolContent.push({ type: "text", text: toolText });
-		for (const part of msg.content) {
+		for (const [contentIndex, part] of msg.content.entries()) {
 			if (!supportsImages) continue;
 			if (part.type !== "image") continue;
+			if (!keepsImage(kept, index, contentIndex)) continue;
 			toolContent.push({
 				type: "image_url",
 				imageUrl: `data:${part.mimeType};base64,${part.data}`,

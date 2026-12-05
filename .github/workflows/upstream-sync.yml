@@ -1,0 +1,109 @@
+name: upstream sync
+
+# Reports the cost of merging the newest upstream pi release into this fork:
+# commits behind, conflicting files, and the release's new features and breaking
+# changes. Opens (or refreshes) one tracking issue when an update is available.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      against:
+        description: 'Upstream tag to compare against (default: newest release)'
+        required: false
+        type: string
+      dry_run:
+        description: 'Report only, do not open or update the issue'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Fetch upstream pi
+        run: |
+          git remote add upstream https://github.com/earendil-works/pi.git
+          git fetch --force --tags upstream
+
+      - name: Compare with upstream release
+        id: check
+        run: |
+          set +e
+          if [ -n "${{ inputs.against }}" ]; then
+            node scripts/check-upstream-sync.mjs --no-fetch --against "${{ inputs.against }}" --json > upstream-report.json
+          else
+            node scripts/check-upstream-sync.mjs --no-fetch --json > upstream-report.json
+          fi
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+            cat upstream-report.json
+            exit "$status"
+          fi
+          node -e '
+            const report = JSON.parse(require("node:fs").readFileSync("upstream-report.json", "utf8"));
+            console.log(`update=${report.updateAvailable}`);
+            console.log(`tag=${report.upstream.ref}`);
+            console.log(`behind=${report.behindCommits}`);
+            console.log(`conflicts=${report.conflicts.length}`);
+          ' >> "$GITHUB_OUTPUT"
+          {
+            echo "## Upstream sync: ${{ steps.check.outputs.tag }}"
+            echo
+            # Exit 1 means "update available", not a failure.
+            node scripts/check-upstream-sync.mjs --no-fetch > report.md || true
+            cat report.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or update the tracking issue
+        if: steps.check.outputs.update == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.check.outputs.tag }}
+          BEHIND: ${{ steps.check.outputs.behind }}
+          CONFLICTS: ${{ steps.check.outputs.conflicts }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title="upstream sync: pi ${TAG}"
+          {
+            echo "Fork is ${BEHIND} commits behind \`${TAG}\`; a merge conflicts in ${CONFLICTS} files."
+            echo
+            echo '```'
+            cat report.md
+            echo '```'
+            echo
+            echo "Procedure: \`.pi/skills/upstream-sync.md\` (trial merge, resolve, regenerate catalog, \`npm run check\`)."
+            echo
+            echo "_Updated by the \`upstream sync\` workflow._"
+          } > issue-body.md
+          existing=$(gh issue list --repo "$REPO" --state open --search "in:title \"upstream sync:\"" --json number,title \
+            --jq ".[] | select(.title | test(\"upstream sync: pi v\")) | .number" | head -n 1)
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --repo "$REPO" --title "$title" --body-file issue-body.md
+            echo "Updated issue #$existing"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body-file issue-body.md
+            echo "Opened a new issue"
+          fi

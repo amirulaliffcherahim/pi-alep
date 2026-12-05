@@ -91,7 +91,7 @@ export type KnownClassifierApi =
 
 export type ClassifierApi = KnownClassifierApi | (string & {});
 
-export type KnownProvider = "agy" | "vibe" | "deepseek" | "9router";
+export type KnownProvider = "agy" | "vibe" | "deepseek" | "9router" | "venice";
 export type ProviderId = KnownProvider | string;
 
 export type ToolChoice = "auto" | "none";

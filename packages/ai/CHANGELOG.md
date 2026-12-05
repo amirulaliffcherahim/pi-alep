@@ -2,8 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added the `venice` provider for [Venice AI](https://docs.venice.ai). It uses the OpenAI-compatible `openai-completions` API against `https://api.venice.ai/api/v1`, authenticates with `VENICE_API_KEY`, and discovers chat models from `/models` (context window, max output, per-model USD pricing, reasoning, and vision flags), falling back to baseline entries when the catalog is unreachable
+
+### Changed
+
+- Images now leave the request once the conversation moves past them: `resolveTranscript()` replaces an image older than the last two user turns with the model's own words about it, so a long session no longer resends every screenshot it ever carried and no longer grows without bound
+
 ### Fixed
 
+- Fixed Mistral rejecting requests once a transcript carried more than 20 images, which failed every following turn of that session. The newest 20 images are sent and the older ones are named in the request instead
 - Kept OpenAI Codex WebSocket continuation when the output token limit shrinks as the context grows, instead of resending the full history every turn ([#12444](https://github.com/earendil-works/pi/issues/12444))
 
 ## [1.7.0] - 2026-11-27

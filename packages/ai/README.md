@@ -68,6 +68,7 @@ Unified LLM API with provider collections, automatic auth resolution, token and 
 - **Radius** (API key or OAuth, with a dynamically refreshed gateway catalog)
 - **TypeSafe** (System One classifier API)
 - **DeepSeek**
+- **Venice AI**
 - **NVIDIA NIM**
 - **Anthropic**
 - **Google**

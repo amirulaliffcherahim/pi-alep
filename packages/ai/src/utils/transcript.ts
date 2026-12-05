@@ -1,4 +1,13 @@
-import type { Context, Message, SystemMessage, Tool, ToolReference, TranscriptContext } from "../types.ts";
+import type {
+	Context,
+	ImageContent,
+	Message,
+	SystemMessage,
+	TextContent,
+	Tool,
+	ToolReference,
+	TranscriptContext,
+} from "../types.ts";
 import { contentText, getSystemMessageText } from "./text.ts";
 
 export type { TranscriptContext } from "../types.ts";
@@ -116,7 +125,8 @@ export function resolveTranscript(
 	context: TranscriptContext,
 	supportsMidConvoSystemMessages: boolean | undefined,
 ): TranscriptContext {
-	return supportsMidConvoSystemMessages ? context : collapseSystemMessages(context);
+	const pruned = { ...context, messages: pruneStaleImages(context.messages) };
+	return supportsMidConvoSystemMessages ? pruned : collapseSystemMessages(pruned);
 }
 
 /** Strip executable and display-only fields from a tool before transcript comparison or persistence. */
@@ -260,4 +270,86 @@ export function resolveTranscriptTools(messages: TranscriptMessages, support: Tr
 		findLastNonAdditiveToolChange(systemMessages) + 1,
 	);
 	return { requestTools: getCurrentTools(systemMessages.slice(0, folded)), foldedSystemMessages: folded };
+}
+
+/**
+ * How many user turns an image stays in the request after the turn that carried it. An image is
+ * there so the model can look at it once; by the second turn the conversation has the model's own
+ * words about what it saw, so the bytes are dead weight that also trips provider image caps.
+ */
+const KEEP_USER_TURNS = 2;
+
+/** How much of the model's later words to keep as the image's stand-in. */
+const PERCEPTION_CHARS = 280;
+
+type ImageBlock = ImageContent;
+type WithContent = { content: string | (TextContent | ImageBlock)[] };
+
+function isImage(block: TextContent | ImageBlock): block is ImageBlock {
+	return block.type === "image";
+}
+
+function collapse(text: string): string {
+	return text.replace(/\s+/gu, " ").trim();
+}
+
+/**
+ * The model's own reading of the image, taken from the first assistant text after it. This is what
+ * the image already contributed to the conversation, so it is a faithful stand-in for the bytes.
+ */
+function perceptionAfter(messages: Message[], messageIndex: number): string | undefined {
+	for (let index = messageIndex + 1; index < messages.length; index += 1) {
+		const message = messages[index];
+		if (!message || message.role !== "assistant") continue;
+		for (const block of message.content) {
+			if (block.type !== "text") continue;
+			const text = collapse(block.text);
+			if (text.length > 0) return text.length > PERCEPTION_CHARS ? `${text.slice(0, PERCEPTION_CHARS)}…` : text;
+		}
+	}
+	return undefined;
+}
+
+function omittedText(count: number, perception: string | undefined): string {
+	const plural = count === 1 ? "image" : `${count} images`;
+	const seen = perception ? ` earlier in this session: ${perception}` : " earlier in this session";
+	return `(${plural} omitted; already seen${seen})`;
+}
+
+/**
+ * Replaces images the conversation has moved past with the model's words about them, so long
+ * sessions stop resending every screenshot they ever contained. Messages without images, and
+ * images inside the last `KEEP_USER_TURNS` user turns, are returned untouched.
+ */
+export function pruneStaleImages(messages: Message[]): Message[] {
+	const userIndexes = messages.flatMap((message, index) => (message.role === "user" ? [index] : []));
+	if (userIndexes.length <= KEEP_USER_TURNS) return messages;
+	const cutoff = userIndexes[userIndexes.length - KEEP_USER_TURNS];
+	if (!messages.slice(0, cutoff).some((message) => hasImage(message))) return messages;
+
+	return messages.map((message, index) => {
+		if (index >= cutoff || !hasImage(message)) return message;
+		const content = (message as WithContent).content;
+		if (typeof content === "string") return message;
+		const images = content.filter(isImage).length;
+		const text: TextContent[] = [];
+		let replaced = false;
+		for (const block of content) {
+			if (!isImage(block)) {
+				text.push(block);
+				continue;
+			}
+			if (!replaced) {
+				text.push({ type: "text", text: omittedText(images, perceptionAfter(messages, index)) });
+				replaced = true;
+			}
+		}
+		return { ...message, content: text } as Message;
+	});
+}
+
+function hasImage(message: Message): boolean {
+	if (message.role !== "user" && message.role !== "toolResult") return false;
+	const content = message.content;
+	return typeof content !== "string" && content.some(isImage);
 }

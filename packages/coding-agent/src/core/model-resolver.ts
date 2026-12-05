@@ -21,6 +21,7 @@ export const defaultModelPerProvider: Partial<Record<KnownProvider, string>> = {
 	agy: "claude-sonnet-5-5",
 	deepseek: "deepseek-v4-pro",
 	"9router": "free-fast",
+	venice: "venice-uncensored-1-2",
 };
 
 export interface ScopedModel {
