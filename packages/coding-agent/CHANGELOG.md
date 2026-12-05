@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added the built-in `subagents` extension: Claude-style agent files from `~/.pi/agent/subagents` and `.pi/subagents` are offered to the model through one `subagent` tool and controlled with `/subagent` (`list`, `run`, `model`, `pace`, `status`). Every subagent runs on one shared model, default `vibe/deepseek-v4-1-flash-1017`, because Vibe bills and rate-limits per account: runs are serialized, paced to a per-minute budget, and retried with backoff that stops at a rate-limit refusal instead of retrying into it
 - Added the built-in `context-fold` extension: `context_search` finds turns `/compact` folded away and `context_restore` returns one entry verbatim, so a compacted session stays searchable instead of losing the detail behind its summary
 - Added `compress` and `decompress` to `context-fold`: the model folds a range of finished turns into its own summary and puts it back on demand. Folds are append-only `context_edit` entries, so the archived turns are never deleted and the change applies from the next request, with no proxy in the path
 - Added the `venice` provider (Venice AI) to `/login` and the model list, ranked with the other preferred providers. `VENICE_API_KEY` or `pi` `/login venice` authenticates it, and `venice-uncensored-1-2` is the provider default

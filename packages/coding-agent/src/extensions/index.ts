@@ -8,6 +8,7 @@ import guardrailsExtension from "./guardrails/index.ts";
 import imageExtension from "./image/index.ts";
 import mcpExtension from "./mcp/index.ts";
 import memoryExtension from "./memory/index.ts";
+import subagentsExtension from "./subagents/index.ts";
 import todoExtension from "./todo/index.ts";
 import toolSearchExtension from "./tool-search/index.ts";
 
@@ -25,4 +26,5 @@ export const builtInExtensions: InlineExtension[] = [
 	{ name: "attachments", factory: attachmentsExtension, replaceable: true, builtin: true },
 	{ name: "context-fold", factory: contextFoldExtension, replaceable: true, builtin: true },
 	{ name: "image", factory: imageExtension, replaceable: true, builtin: true },
+	{ name: "subagents", factory: subagentsExtension, replaceable: true, builtin: true },
 ];
