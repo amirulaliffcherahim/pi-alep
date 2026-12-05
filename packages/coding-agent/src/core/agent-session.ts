@@ -3633,6 +3633,7 @@ export class AgentSession {
 						}
 					})();
 				},
+				appendContextEdit: (targetId, replacement) => this.appendContextEdit(targetId, replacement),
 				getSystemPrompt: () => this.systemPrompt,
 				getSystemPromptOptions: () => this._baseSystemPromptOptions,
 				executeTool: (callerId, name, args, options) => this._executeNestedToolCall(callerId, name, args, options),
@@ -4412,6 +4413,18 @@ export class AgentSession {
 			cost: usageTotals.cost,
 			contextUsage: this.getContextUsage(),
 		};
+	}
+
+	/**
+	 * Append-only change to one earlier entry's model-context contribution: `null` omits it, a
+	 * replacement swaps only its content. The entry stays in the session, so this is reversible.
+	 */
+	appendContextEdit(targetId: string, replacement: ContextEditEntry["replacement"]): string {
+		const entryId = this.sessionManager.appendContextEdit(targetId, replacement);
+		const entry = this.sessionManager.getEntry(entryId);
+		if (entry) this._emit({ type: "entry_appended", entry });
+		this._refreshFinalizedContext();
+		return entryId;
 	}
 
 	getContextUsage(): ContextUsage | undefined {

@@ -5,6 +5,7 @@
 ### Added
 
 - Added the built-in `context-fold` extension: `context_search` finds turns `/compact` folded away and `context_restore` returns one entry verbatim, so a compacted session stays searchable instead of losing the detail behind its summary
+- Added `compress` and `decompress` to `context-fold`: the model folds a range of finished turns into its own summary and puts it back on demand. Folds are append-only `context_edit` entries, so the archived turns are never deleted and the change applies from the next request, with no proxy in the path
 - Added the `venice` provider (Venice AI) to `/login` and the model list, ranked with the other preferred providers. `VENICE_API_KEY` or `pi` `/login venice` authenticates it, and `venice-uncensored-1-2` is the provider default
 - Added MCP `2026-07-28`, the stateless revision. Pi still starts every connection with `initialize`, so existing servers work as before. Servers that reject `initialize` are spoken to with `2026-07-28`, and their tool list changes are followed with `subscriptions/listen`; a stdio server that exits or refuses `server/discover` after rejecting `initialize` is started once more. `"protocol": "2026-07-28"` in `mcp.json` uses it with servers that speak both revisions. See [Protocol versions](docs/mcp.md#protocol-versions). Based on [#12479](https://github.com/earendil-works/pi/pull/12479) by [@dmmulroy](https://github.com/dmmulroy) ([#10416](https://github.com/earendil-works/pi/issues/10416))
 

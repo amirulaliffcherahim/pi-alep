@@ -386,6 +386,12 @@ export interface ExtensionContext {
 	getContextUsage(): ContextUsage | undefined;
 	/** Trigger compaction without awaiting completion. */
 	compact(options?: CompactOptions): void;
+	/**
+	 * Append-only change to one earlier entry's model-context contribution: `null` omits the entry,
+	 * a replacement swaps only its content. The entry itself stays in the session, so a replacement
+	 * can be undone with the archived content. Returns the new entry id.
+	 */
+	appendContextEdit(targetId: string, replacement: ContextEditEntry["replacement"]): string;
 	/** Get the current effective system prompt. */
 	getSystemPrompt(): string;
 }
@@ -2281,6 +2287,8 @@ export interface ExtensionContextActions {
 	shutdown: () => void;
 	getContextUsage: () => ContextUsage | undefined;
 	compact: (options?: CompactOptions) => void;
+	/** Backs `ExtensionContext.appendContextEdit()`. */
+	appendContextEdit: (targetId: string, replacement: ContextEditEntry["replacement"]) => string;
 	getSystemPrompt: () => string;
 	getSystemPromptOptions?: () => BuildSystemPromptOptions;
 	/** Backs `ExtensionToolContext.executeTool()`. Without it, nested calls fail. */

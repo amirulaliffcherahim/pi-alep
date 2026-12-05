@@ -9,6 +9,10 @@
  * - `context_restore` returns one entry verbatim, so exact code, command output or wording can be
  *   recovered instead of guessed.
  *
+ * `compress` and `decompress` go the other way: the model folds a range of turns it has finished
+ * with into its own summary, and the entries stay in the session untouched, so the fold is a change
+ * of view rather than a deletion.
+ *
  * The archive is the session branch itself, so nothing is copied and nothing new is persisted.
  */
 
@@ -41,6 +45,21 @@ const SearchParams = Type.Object({
 
 const RestoreParams = Type.Object({
 	entry_id: Type.String({ description: "Entry id from context_search, for example 3f2a91c7" }),
+});
+
+const CompressParams = Type.Object({
+	from_entry_id: Type.String({ description: "First session entry of the range, from context_search" }),
+	to_entry_id: Type.String({ description: "Last session entry of the range, inclusive" }),
+	summary: Type.String({
+		minimum: 1,
+		description:
+			"The summary that replaces the range in the conversation. Keep what later turns depend on: decisions, ids, paths, commands and their results, open questions.",
+	}),
+});
+
+const DecompressParams = Type.Object({
+	from_entry_id: Type.String({ description: "First entry of the range to restore" }),
+	to_entry_id: Type.String({ description: "Last entry of the range, inclusive" }),
 });
 
 type Role = "user" | "assistant" | "tool" | "summary";
@@ -91,6 +110,21 @@ function branchTexts(entries: readonly SessionEntry[]): EntryText[] {
 		}
 	}
 	return texts;
+}
+
+/** The message entries between two ids, inclusive, in branch order. Undefined when the range is invalid. */
+function resolveRange(entries: readonly SessionEntry[], fromId: string, toId: string): SessionEntry[] | undefined {
+	const fromIndex = entries.findIndex((entry) => entry.id === fromId);
+	const toIndex = entries.findIndex((entry) => entry.id === toId);
+	if (fromIndex < 0 || toIndex < 0 || fromIndex > toIndex) return undefined;
+	return entries.slice(fromIndex, toIndex + 1);
+}
+
+/** Folding only touches finished turns: the newest message entry stays visible. */
+function foldsOnlyFinishedTurns(entries: readonly SessionEntry[], range: SessionEntry[]): boolean {
+	const lastMessage = [...entries].reverse().find((entry) => entry.type === "message");
+	if (!lastMessage) return false;
+	return !range.some((entry) => entry.id === lastMessage.id);
 }
 
 function snippet(text: string): string {
@@ -166,6 +200,105 @@ export function createContextFoldExtension(): (pi: ExtensionAPI) => void {
 						},
 					],
 					details: { found: true, truncated, chars: body.length },
+				};
+			},
+		});
+
+		pi.registerTool({
+			name: "compress",
+			label: "Compress Context",
+			description:
+				"Fold a range of finished turns into a summary you write, so the conversation keeps the decisions and loses the bulk. The entries stay in the session and can be read back with context_restore or restored with decompress. Use it when earlier turns are no longer needed verbatim but their outcome still matters.",
+			promptSnippet: "Fold a range of finished turns into your own summary",
+			parameters: CompressParams,
+			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+				const entries = ctx.sessionManager.getBranch();
+				const range = resolveRange(entries, params.from_entry_id, params.to_entry_id);
+				if (!range) {
+					return {
+						content: [
+							{
+								type: "text",
+								text: `Invalid range ${params.from_entry_id}..${params.to_entry_id}: both entry ids must exist, in that order.`,
+							},
+						],
+						details: { folded: 0 },
+					};
+				}
+				const messages = range.filter((entry) => entry.type === "message");
+				if (messages.length === 0) {
+					return {
+						content: [{ type: "text", text: "That range carries no messages to fold." }],
+						details: { folded: 0 },
+					};
+				}
+				if (!foldsOnlyFinishedTurns(entries, range)) {
+					return {
+						content: [
+							{
+								type: "text",
+								text: "That range reaches the newest message. Fold only turns that are finished; the current one has to stay visible.",
+							},
+						],
+						details: { folded: 0 },
+					};
+				}
+				const [first, ...rest] = messages;
+				const last = messages[messages.length - 1] ?? first;
+				ctx.appendContextEdit(first.id, { content: [{ type: "text", text: params.summary }] });
+				for (const entry of rest) ctx.appendContextEdit(entry.id, null);
+				return {
+					content: [
+						{
+							type: "text",
+							text: `Folded ${messages.length} entr${messages.length === 1 ? "y" : "ies"} into ${params.summary.length} characters. They stay restorable: decompress ${first.id} ${last.id}.`,
+						},
+					],
+					details: { folded: messages.length, firstFoldId: first.id },
+				};
+			},
+		});
+
+		pi.registerTool({
+			name: "decompress",
+			label: "Decompress Context",
+			description:
+				"Put a folded range back into the conversation with its original content. Use it when the summary turned out to be too lossy for what the user now asks.",
+			promptSnippet: "Restore a folded range to its original content",
+			parameters: DecompressParams,
+			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+				const entries = ctx.sessionManager.getBranch();
+				const range = resolveRange(entries, params.from_entry_id, params.to_entry_id);
+				if (!range) {
+					return {
+						content: [
+							{
+								type: "text",
+								text: `Invalid range ${params.from_entry_id}..${params.to_entry_id}: both entry ids must exist, in that order.`,
+							},
+						],
+						details: { restored: 0 },
+					};
+				}
+				let restored = 0;
+				for (const entry of range) {
+					if (entry.type !== "message") continue;
+					const content = messageText(entry.message)?.text;
+					if (!content) continue;
+					ctx.appendContextEdit(entry.id, { content: [{ type: "text", text: content }] });
+					restored += 1;
+				}
+				return {
+					content: [
+						{
+							type: "text",
+							text:
+								restored === 0
+									? "Nothing in that range had text to restore."
+									: `Restored ${restored} entr${restored === 1 ? "y" : "ies"} of that range.`,
+						},
+					],
+					details: { restored },
 				};
 			},
 		});

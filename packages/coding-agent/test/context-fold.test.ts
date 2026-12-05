@@ -13,7 +13,12 @@ interface RegisteredTool {
 	) => Promise<{ content: Array<{ type: string; text?: string }>; details?: Record<string, unknown> }>;
 }
 
-function registry(entries: SessionEntry[]): { tools: Map<string, RegisteredTool>; ctx: unknown } {
+interface Edit {
+	targetId: string;
+	replacement: { content: unknown } | null;
+}
+
+function registry(entries: SessionEntry[], edits: Edit[] = []): { tools: Map<string, RegisteredTool>; ctx: unknown } {
 	const tools = new Map<string, RegisteredTool>();
 	const pi = {
 		registerTool(tool: RegisteredTool) {
@@ -23,6 +28,10 @@ function registry(entries: SessionEntry[]): { tools: Map<string, RegisteredTool>
 	createContextFoldExtension()(pi as never);
 	const ctx = {
 		sessionManager: { getBranch: () => entries },
+		appendContextEdit: (targetId: string, replacement: Edit["replacement"]) => {
+			edits.push({ targetId, replacement });
+			return `edit-${edits.length}`;
+		},
 	};
 	return { tools, ctx };
 }
@@ -100,6 +109,68 @@ describe("context-fold", () => {
 
 		expect(result?.details?.found).toBe(true);
 		expect(String(result?.content[0]?.text ?? "")).toContain("VENICE_API_KEY and the base URL is api.venice.ai");
+	});
+
+	it("folds a finished range into one summary and omits the rest", async () => {
+		const edits: Edit[] = [];
+		const { tools, ctx } = registry(entries, edits);
+		const result = await tools
+			.get("compress")
+			?.execute(
+				"call",
+				{ from_entry_id: "e1", to_entry_id: "e3", summary: "Venice uses VENICE_API_KEY against api.venice.ai." },
+				undefined,
+				undefined,
+				ctx,
+			);
+
+		// e3 is a compaction entry, not a message, so the range holds two message entries.
+		expect(result?.details?.folded).toBe(2);
+		expect(edits).toHaveLength(2);
+		// The first entry carries the summary, the rest are omitted.
+		expect(edits[0]).toMatchObject({ targetId: "e1" });
+		expect(JSON.stringify(edits[0]?.replacement)).toContain("VENICE_API_KEY");
+		expect(edits[1]).toEqual({ targetId: "e2", replacement: null });
+	});
+
+	it("refuses to fold the newest turn", async () => {
+		const edits: Edit[] = [];
+		const { tools, ctx } = registry(entries, edits);
+		const result = await tools
+			.get("compress")
+			?.execute(
+				"call",
+				{ from_entry_id: "e3", to_entry_id: "e4", summary: "should not happen" },
+				undefined,
+				undefined,
+				ctx,
+			);
+
+		expect(result?.details?.folded).toBe(0);
+		expect(String(result?.content[0]?.text ?? "")).toContain("newest message");
+		expect(edits).toHaveLength(0);
+	});
+
+	it("rejects an inverted range", async () => {
+		const { tools, ctx } = registry(entries);
+		const result = await tools
+			.get("compress")
+			?.execute("call", { from_entry_id: "e4", to_entry_id: "e1", summary: "x" }, undefined, undefined, ctx);
+
+		expect(result?.details?.folded).toBe(0);
+		expect(String(result?.content[0]?.text ?? "")).toContain("Invalid range");
+	});
+
+	it("restores a folded range with its original content", async () => {
+		const edits: Edit[] = [];
+		const { tools, ctx } = registry(entries, edits);
+		const result = await tools
+			.get("decompress")
+			?.execute("call", { from_entry_id: "e1", to_entry_id: "e2" }, undefined, undefined, ctx);
+
+		expect(result?.details?.restored).toBe(2);
+		expect(JSON.stringify(edits[0]?.replacement)).toContain("VENICE_API_KEY");
+		expect(edits.every((edit) => edit.replacement !== null)).toBe(true);
 	});
 
 	it("reports an unknown id instead of inventing text", async () => {

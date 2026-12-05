@@ -2533,6 +2533,7 @@ export class InteractiveMode {
 					}
 				})();
 			},
+			appendContextEdit: (targetId, replacement) => this.session.appendContextEdit(targetId, replacement),
 			getSystemPrompt: () => this.session.systemPrompt,
 		});
 
