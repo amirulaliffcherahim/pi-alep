@@ -3,6 +3,7 @@ import adviceExtension from "./advice/index.ts";
 import askUserQuestionExtension from "./ask-user-question/index.ts";
 import attachmentsExtension from "./attachments/index.ts";
 import codemodeExtension from "./codemode/index.ts";
+import contextFoldExtension from "./context-fold/index.ts";
 import guardrailsExtension from "./guardrails/index.ts";
 import imageExtension from "./image/index.ts";
 import mcpExtension from "./mcp/index.ts";
@@ -22,5 +23,6 @@ export const builtInExtensions: InlineExtension[] = [
 	{ name: "memory", factory: memoryExtension, replaceable: true, builtin: true },
 	{ name: "guardrails", factory: guardrailsExtension, replaceable: true, builtin: true },
 	{ name: "attachments", factory: attachmentsExtension, replaceable: true, builtin: true },
+	{ name: "context-fold", factory: contextFoldExtension, replaceable: true, builtin: true },
 	{ name: "image", factory: imageExtension, replaceable: true, builtin: true },
 ];
